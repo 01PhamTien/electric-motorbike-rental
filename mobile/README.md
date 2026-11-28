@@ -85,7 +85,7 @@ eas login
 eas build:configure
 ```
 
-Lệnh `eas build:configure` liên kết app với EAS project và ghi `extra.eas.projectId` vào Expo config. Sau khi có projectId, ứng dụng mới đăng ký được Expo Push Token. Backend cần có migration push-device ở nhánh đã merge và có Internet outbound tới `https://exp.host`.
+Lệnh `eas build:configure` liên kết app với EAS project và ghi `extra.eas.projectId` vào Expo config. Sau khi có projectId, ứng dụng mới đăng ký được Expo Push Token. Để Android thực sự nhận push qua Expo, cần cấu hình Firebase Cloud Messaging (FCM v1) cho project và tải Google Service Account key lên EAS bằng `eas credentials` theo hướng dẫn Expo. Backend cần có migration push-device ở nhánh đã merge và có Internet outbound tới `https://exp.host`.
 
 Tạo APK cài thử:
 

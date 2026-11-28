@@ -44,6 +44,7 @@ type StatusHistory = {id:number;fromStatus:string;toStatus:string;reason?:string
 type Reservation = {id:number;status:string;expiresAt:string;station?:Station;vehicle?:Vehicle;bookingId:number};
 type Notice = {id:number;title:string;message:string;type:string;createdAt:string;readAt:string|null;relatedBookingId:number|null};
 type BookingIssue = {id:number;issueType:string;severity:string;status:string;description:string;resolutionNote?:string|null;createdAt:string};
+type VehicleReview = {id:number;rating:number;comment:string|null;createdAt:string};
 type Checkout = {action:string;method:string;fields:Record<string,string>};
 type Tab = 'home'|'map'|'vehicles'|'bookings'|'profile';
 type ModalName = 'vehicle'|'booking'|'booking-detail'|'checkout'|'swap'|'notifications'|'issue'|'review'|'profile-edit'|'password'|null;
@@ -87,6 +88,7 @@ function Screen() {
   const [stations,setStations]=useState<Station[]>([]),[vehicles,setVehicles]=useState<Vehicle[]>([]),[bookings,setBookings]=useState<Booking[]>([]);
   const [search,setSearch]=useState(''),[onlyAvailable,setOnlyAvailable]=useState(true);
   const [selectedVehicle,setSelectedVehicle]=useState<Vehicle|null>(null),[selectedBooking,setSelectedBooking]=useState<Booking|null>(null);
+  const [vehicleReviews,setVehicleReviews]=useState<VehicleReview[]>([]),[vehicleReviewSummary,setVehicleReviewSummary]=useState<{total:number;averageRating:number|null}>({total:0,averageRating:null});
   const [bookingDetail,setBookingDetail]=useState<Booking|null>(null),[paymentSummary,setPaymentSummary]=useState<PaymentSummary|null>(null);
   const [payments,setPayments]=useState<Payment[]>([]),[history,setHistory]=useState<StatusHistory[]>([]),[issues,setIssues]=useState<BookingIssue[]>([]),[existingReview,setExistingReview]=useState<{rating:number;comment:string|null}|null>(null);
   const [pickupAt,setPickupAt]=useState(new Date(Date.now()+24*60*60*1000)),[returnAt,setReturnAt]=useState(new Date(Date.now()+48*60*60*1000));
@@ -237,7 +239,7 @@ function Screen() {
     await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
   }
 
-  function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');}
+  async function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');setVehicleReviews([]);setVehicleReviewSummary({total:0,averageRating:null});try{const result=await api<{items:VehicleReview[];total:number;averageRating:number|null}>('/vehicles/'+vehicle.id+'/reviews');setVehicleReviews(list(result.items));setVehicleReviewSummary({total:result.total,averageRating:result.averageRating});}catch{}}
   function startBooking(vehicle:Vehicle){
     setSelectedVehicle(vehicle);setPickupAt(new Date(Date.now()+24*60*60*1000));setReturnAt(new Date(Date.now()+48*60*60*1000));
     setPaymentMethod('CASH');setVoucherCode('');setVoucherPreview(null);setModal('booking');
@@ -504,6 +506,7 @@ function Screen() {
           <Text style={styles.screenTitle}>{selectedVehicle.model?.brand} {selectedVehicle.model?.name}</Text><StatusPill status={selectedVehicle.status}/>
           <Text style={styles.bodyText}>{selectedVehicle.model?.specifications||'Thông tin xe đang được cập nhật.'}</Text>
           <Panel><Text style={styles.cardTitle}>Thông tin thuê</Text><Text>Giá thuê: {money(selectedVehicle.dailyRate)} / ngày</Text><Text>Tiền cọc: {money(selectedVehicle.depositAmount)}</Text><Text>Mã xe: {selectedVehicle.code}</Text><Text>Biển số: {selectedVehicle.licensePlate}</Text><Text>Trạm: {selectedVehicle.station?.name}</Text><Text>{selectedVehicle.station?.address}</Text></Panel>
+          <Panel><Text style={styles.cardTitle}>Đánh giá khách hàng</Text><Text style={styles.price}>{vehicleReviewSummary.averageRating===null?'Chưa có đánh giá':vehicleReviewSummary.averageRating+' / 5 ★'}</Text><Text style={styles.muted}>{vehicleReviewSummary.total} lượt đánh giá</Text>{vehicleReviews.slice(0,8).map(review=><View key={review.id} style={styles.historyRow}><Text style={styles.cardTitle}>{review.rating}/5 ★</Text><Text>{review.comment||'Khách hàng không để lại nhận xét.'}</Text><Text style={styles.muted}>{dateText(review.createdAt)}</Text></View>)}</Panel>
           <ActionButton title="Đặt thuê xe này" disabled={selectedVehicle.status!=='ACTIVE'} onPress={()=>startBooking(selectedVehicle)}/>
         </ScrollView>}
 

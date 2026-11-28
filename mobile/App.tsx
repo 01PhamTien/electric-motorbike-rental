@@ -1,39 +1,625 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator, Alert, FlatList, Image, Linking, Modal, Platform, Pressable,
+  RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
+} from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import MapView, { Marker, Region } from 'react-native-maps';
+import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import Constants from 'expo-constants';
+import { WebView } from 'react-native-webview';
 import { api, ApiError, list, session } from './src/api';
 
-type User = { id:number; email:string; role:string; fullName?:string };
-type Station = { id:number; name:string; address?:string };
-type Vehicle = { id:number; code:string; status:string; dailyRate:string; depositAmount:string; model?:{brand:string;name:string;specifications?:string}; station?:Station };
-type Booking = { id:number; status:string; pickupAt:string; returnAt:string; rentalAmount:string; depositSnapshot:string; vehicle?:Vehicle };
-type Tab = 'home'|'vehicles'|'bookings'|'profile';
-const money = (v:string) => Number(v).toLocaleString('vi-VN')+' đ';
-const labels:Record<string,string> = {ACTIVE:'Sẵn sàng',RENTING:'Đang thuê',PENDING:'Chờ xác nhận',CONFIRMED:'Đã xác nhận',COMPLETED:'Hoàn thành',CANCELLED:'Đã hủy',EXPIRED:'Hết hạn',MAINTENANCE:'Bảo dưỡng',CHARGING:'Đang sạc',RESERVED:'Đã đặt',RENTED:'Đang thuê'};
-const message = (e:unknown) => e instanceof Error ? e.message : 'Có lỗi xảy ra.';
-function Button({title,onPress,disabled=false}:{title:string;onPress:()=>void;disabled?:boolean}) { return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[s.button,disabled&&{opacity:.5}]}><Text style={s.buttonText}>{title}</Text></Pressable>; }
-function Screen(){
-  const [token,setToken]=useState(''),[user,setUser]=useState<User|null>(null),[ready,setReady]=useState(false);
-  const [register,setRegister]=useState(false),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[name,setName]=useState('');
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[tab,setTab]=useState<Tab>('home');
-  const [stations,setStations]=useState<Station[]>([]),[vehicles,setVehicles]=useState<Vehicle[]>([]),[bookings,setBookings]=useState<Booking[]>([]),[selected,setSelected]=useState<Vehicle|null>(null),[query,setQuery]=useState('');
-  useEffect(()=>{let active=true;void (async()=>{try{const t=await session.get();if(!t)return;const u=await api<User>('/users/me',t);if(u.role!=='CUSTOMER'){await session.clear();return;}if(active){setToken(t);setUser(u);}}catch(e){if(e instanceof ApiError&&[401,403].includes(e.status))await session.clear();if(active)setError(message(e));}finally{if(active)setReady(true);}})();return()=>{active=false;};},[]);
-  async function authenticate(){if(!email.trim()||password.length<6||(register&&!name.trim())){setError('Vui lòng nhập đầy đủ thông tin, mật khẩu ít nhất 6 ký tự.');return;}setBusy(true);setError('');try{const r=await api<{accessToken:string;user:User}>(register?'/auth/register':'/auth/login',undefined,{email:email.trim(),password,...(register?{fullName:name.trim()}:{})});if(r.user.role!=='CUSTOMER')throw new Error('Ứng dụng dành cho khách hàng. Nhân viên và quản trị viên sử dụng website.');const u=await api<User>('/users/me',r.accessToken);if(u.role!=='CUSTOMER')throw new Error('Tài khoản không có quyền khách hàng.');await session.save(r.accessToken);setUser(u);setToken(r.accessToken);setPassword('');setTab('home');}catch(e){setError(message(e));}finally{setBusy(false);}}
-  async function logout(){try{await session.clear();setToken('');setUser(null);setStations([]);setVehicles([]);setBookings([]);setSelected(null);setQuery('');setError('');}catch(e){setError(message(e));}}
-  const [reload,setReload]=useState(0);
-  useEffect(()=>{if(!token)return;let active=true;setBusy(true);setError('');void(async()=>{try{if(tab==='home'){const r=await api<Station[]|{items:Station[]}>('/stations',token);if(active)setStations(list(r));}else if(tab==='vehicles'){const r=await api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token);if(active)setVehicles(list(r));}else if(tab==='bookings'){const r=await api<Booking[]|{items:Booking[]}>('/bookings/my',token);if(active)setBookings(list(r));}}catch(e){if(active){if(e instanceof ApiError&&[401,403].includes(e.status)){await session.clear().catch(()=>{});if(active){setToken('');setUser(null);setStations([]);setVehicles([]);setBookings([]);setSelected(null);setBusy(false);}}setError(message(e));}}finally{if(active)setBusy(false);}})();return()=>{active=false;};},[token,tab,reload]);
-  function refresh(){setReload(n=>n+1);}
-  if(!ready)return <SafeAreaView style={s.center}><ActivityIndicator color="#159b70"/></SafeAreaView>;
-  if(!user)return <SafeAreaView style={s.root}><ScrollView contentContainerStyle={s.auth} keyboardShouldPersistTaps="handled"><Text style={s.brand}>VoltGo ⚡</Text><Text style={s.heading}>{register?'Tạo tài khoản':'Chào mừng trở lại'}</Text><Text style={s.muted}>Khám phá thành phố cùng xe điện.</Text>{register&&<TextInput style={s.input} placeholder="Họ và tên" value={name} onChangeText={setName}/>}<TextInput style={s.input} placeholder="Email" autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail}/><TextInput style={s.input} placeholder="Mật khẩu" secureTextEntry value={password} onChangeText={setPassword}/>{!!error&&<Text style={s.error}>{error}</Text>}<Button title={busy?'Đang xử lý...':register?'Đăng ký':'Đăng nhập'} disabled={busy} onPress={()=>void authenticate()}/><Pressable disabled={busy} onPress={()=>{setRegister(!register);setError('');}}><Text style={s.link}>{register?'Đã có tài khoản? Đăng nhập':'Chưa có tài khoản? Đăng ký'}</Text></Pressable></ScrollView></SafeAreaView>;
-  const tabs:{id:Tab;label:string}[]=[{id:'home',label:'Trang chủ'},{id:'vehicles',label:'Xe điện'},{id:'bookings',label:'Đơn thuê'},{id:'profile',label:'Cá nhân'}];
-  return <SafeAreaView style={s.root}><View style={s.header}><Text style={s.brand}>VoltGo ⚡</Text><Text style={s.muted}>Di chuyển xanh</Text></View><ScrollView contentContainerStyle={s.body}>
-    {!!error&&<Text style={s.error}>{error}</Text>}{busy&&<ActivityIndicator color="#159b70"/>}
-    {tab==='home'&&<><View style={s.hero}><Text style={s.heroTitle}>Khám phá thành phố</Text><Text style={s.heroText}>Xin chào, {user.fullName||user.email}</Text><Button title="Tìm xe điện" onPress={()=>setTab('vehicles')}/></View><Text style={s.heading}>Các trạm xe</Text>{stations.map(v=><View key={v.id} style={s.card}><Text style={s.title}>{v.name}</Text><Text style={s.muted}>{v.address}</Text></View>)}{!busy&&!stations.length&&!error&&<Text style={s.muted}>Chưa có trạm xe.</Text>}</>}
-    {tab==='vehicles'&&(selected?<><Button title="← Danh sách xe" onPress={()=>setSelected(null)}/><View style={s.card}><Text style={s.heading}>{selected.model?.brand} {selected.model?.name}</Text><Text style={s.muted}>{selected.code} · {labels[selected.status]||selected.status}</Text><Text style={s.title}>{money(selected.dailyRate)} / ngày</Text><Text>Tiền cọc: {money(selected.depositAmount)}</Text><Text>{selected.station?.name}</Text><Text>{selected.model?.specifications}</Text></View></>:<><Text style={s.heading}>Tìm xe điện</Text><TextInput style={s.input} placeholder="Tên xe, mã xe, trạm..." value={query} onChangeText={setQuery}/>{vehicles.filter(v=>[v.model?.brand,v.model?.name,v.code,v.station?.name].join(' ').toLowerCase().includes(query.toLowerCase())).map(v=><Pressable key={v.id} style={s.card} onPress={()=>setSelected(v)}><Text style={s.title}>{v.model?.brand} {v.model?.name}</Text><Text style={s.muted}>{v.code} · {v.station?.name}</Text><Text style={s.link}>{money(v.dailyRate)} / ngày</Text><Text>{labels[v.status]||v.status}</Text></Pressable>)}{!busy&&!vehicles.length&&!error&&<Text style={s.muted}>Chưa có xe.</Text>}</>)}
-    {tab==='bookings'&&<><Text style={s.heading}>Đơn thuê của tôi</Text>{bookings.map(b=><View key={b.id} style={s.card}><Text style={s.title}>Đơn #{b.id} · {labels[b.status]||b.status}</Text><Text>{b.vehicle?.model?.name||b.vehicle?.code}</Text><Text style={s.muted}>Nhận: {new Date(b.pickupAt).toLocaleString('vi-VN')}</Text><Text style={s.muted}>Trả: {new Date(b.returnAt).toLocaleString('vi-VN')}</Text><Text>Tiền thuê: {money(b.rentalAmount)}</Text><Text>Tiền cọc: {money(b.depositSnapshot)}</Text></View>)}{!busy&&!bookings.length&&!error&&<Text style={s.muted}>Bạn chưa có đơn thuê.</Text>}</>}
-    {tab==='profile'&&<><Text style={s.heading}>Tài khoản</Text><View style={s.card}><Text style={s.title}>{user.fullName||'Khách hàng'}</Text><Text>{user.email}</Text></View><Button title="Đăng xuất" onPress={()=>void logout()}/></>}
-    {tab!=='profile'&&<Button title="Làm mới" disabled={busy} onPress={refresh}/>}
-  </ScrollView><View style={s.nav}>{tabs.map(t=><Pressable key={t.id} accessibilityRole="tab" accessibilityState={{selected:tab===t.id}} onPress={()=>{setSelected(null);setTab(t.id);}} style={s.navItem}><Text style={[s.navText,tab===t.id&&s.active]}>{t.label}</Text></Pressable>)}</View></SafeAreaView>;
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+type User = { id:number; email:string; role:string; fullName:string; phone?:string|null; avatarUrl?:string|null };
+type Station = { id:number; name:string; address:string; latitude:string; longitude:string; phone?:string|null; isActive:boolean };
+type Vehicle = {
+  id:number; code:string; licensePlate:string; status:string; dailyRate:string; depositAmount:string;
+  model?:{brand:string;name:string;specifications?:string|null;imageUrl?:string|null};
+  station?:Station; images?:Array<{id:number;imageUrl:string}>;
+};
+type Booking = {
+  id:number; status:string; pickupAt:string; returnAt:string; rentalAmount:string; depositSnapshot:string;
+  preferredPaymentMethod?:string; holdExpiresAt?:string|null; vehicle?:Vehicle;
+};
+type PaymentSummary = {
+  rental:{amountDue:number;collected:number;outstanding:number};
+  deposit:{amountExpected:number;collected:number;deductions:number;cancellationFee:number;refunded:number;refundable:number};
+  extras:{separatelyBillable:number;collected:number;outstanding:number};
+  canRefundDeposit:boolean;
+};
+type Payment = {id:number;purpose:string;method:string;amount:string;note?:string|null;createdAt:string};
+type StatusHistory = {id:number;fromStatus:string;toStatus:string;reason?:string|null;createdAt:string};
+type Reservation = {id:number;status:string;expiresAt:string;station?:Station;vehicle?:Vehicle;bookingId:number};
+type Notice = {id:number;title:string;message:string;type:string;createdAt:string;readAt:string|null;relatedBookingId:number|null};
+type BookingIssue = {id:number;issueType:string;severity:string;status:string;description:string;resolutionNote?:string|null;createdAt:string};
+type VehicleReview = {id:number;rating:number;comment:string|null;createdAt:string};
+type Checkout = {action:string;method:string;fields:Record<string,string>};
+type Tab = 'home'|'map'|'vehicles'|'bookings'|'profile';
+type ModalName = 'vehicle'|'booking'|'booking-detail'|'checkout'|'swap'|'notifications'|'issue'|'review'|'profile-edit'|'password'|null;
+
+const statusLabel:Record<string,string> = {
+  ACTIVE:'Sẵn sàng',RENTING:'Đang thuê',PENDING:'Chờ xác nhận',CONFIRMED:'Đã xác nhận',
+  COMPLETED:'Hoàn thành',CANCELLED:'Đã hủy',EXPIRED:'Hết hạn',MAINTENANCE:'Bảo dưỡng',
+  CHARGING:'Đang sạc',RESERVED:'Đã đặt',RENTED:'Đang được thuê',REDEEMED:'Đã đổi pin',
+  OPEN:'Mới tiếp nhận',IN_PROGRESS:'Đang xử lý',RESOLVED:'Đã xử lý',
+};
+const money = (value:number|string|undefined) => (Number(value||0)).toLocaleString('vi-VN')+' ₫';
+const dateText = (value?:string) => value ? new Date(value).toLocaleString('vi-VN',{dateStyle:'short',timeStyle:'short'}) : '—';
+const errorText = (error:unknown) => error instanceof Error ? error.message : 'Đã xảy ra lỗi. Vui lòng thử lại.';
+const distanceKm = (a:number,b:number,c:number,d:number) => {
+  const rad=(n:number)=>n*Math.PI/180;
+  const x=rad(c-a),y=rad(d-b);
+  const h=Math.sin(x/2)**2+Math.cos(rad(a))*Math.cos(rad(c))*Math.sin(y/2)**2;
+  return 6371*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h));
+};
+const escapeHtml = (value:string) => value.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+function ActionButton({title,onPress,disabled=false,secondary=false}:{title:string;onPress:()=>void;disabled?:boolean;secondary?:boolean}) {
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.button,secondary&&styles.buttonSecondary,disabled&&styles.disabled]}>
+    <Text style={[styles.buttonText,secondary&&styles.buttonSecondaryText]}>{title}</Text>
+  </Pressable>;
 }
+function Field({label,value,onChangeText,placeholder,secureTextEntry=false,multiline=false,keyboardType='default'}:{
+  label:string;value:string;onChangeText:(value:string)=>void;placeholder?:string;secureTextEntry?:boolean;multiline?:boolean;keyboardType?:'default'|'email-address'|'phone-pad'|'numeric';
+}) {
+  return <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>{label}</Text><TextInput style={[styles.input,multiline&&styles.multiline]} value={value} onChangeText={onChangeText} placeholder={placeholder||label} secureTextEntry={secureTextEntry} multiline={multiline} keyboardType={keyboardType} autoCapitalize={keyboardType==='email-address'?'none':'sentences'} /></View>;
+}
+function Panel({children}:{children:React.ReactNode}) { return <View style={styles.panel}>{children}</View>; }
+function StatusPill({status}:{status:string}) { return <Text style={styles.status}>{statusLabel[status]||status}</Text>; }
+function ScreenTitle({title,subtitle}:{title:string;subtitle?:string}) { return <View style={styles.titleWrap}><Text style={styles.screenTitle}>{title}</Text>{!!subtitle&&<Text style={styles.muted}>{subtitle}</Text>}</View>; }
+
+function Screen() {
+  const [ready,setReady]=useState(false),[token,setToken]=useState(''),[user,setUser]=useState<User|null>(null);
+  const [isRegister,setIsRegister]=useState(false),[authName,setAuthName]=useState(''),[authPhone,setAuthPhone]=useState('');
+  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const [tab,setTab]=useState<Tab>('home'),[modal,setModal]=useState<ModalName>(null),[refreshKey,setRefreshKey]=useState(0);
+  const [stations,setStations]=useState<Station[]>([]),[vehicles,setVehicles]=useState<Vehicle[]>([]),[bookings,setBookings]=useState<Booking[]>([]);
+  const [search,setSearch]=useState(''),[onlyAvailable,setOnlyAvailable]=useState(true);
+  const [selectedVehicle,setSelectedVehicle]=useState<Vehicle|null>(null),[selectedBooking,setSelectedBooking]=useState<Booking|null>(null);
+  const [vehicleReviews,setVehicleReviews]=useState<VehicleReview[]>([]),[vehicleReviewSummary,setVehicleReviewSummary]=useState<{total:number;averageRating:number|null}>({total:0,averageRating:null});
+  const [bookingDetail,setBookingDetail]=useState<Booking|null>(null),[paymentSummary,setPaymentSummary]=useState<PaymentSummary|null>(null);
+  const [payments,setPayments]=useState<Payment[]>([]),[history,setHistory]=useState<StatusHistory[]>([]),[issues,setIssues]=useState<BookingIssue[]>([]),[existingReview,setExistingReview]=useState<{rating:number;comment:string|null}|null>(null);
+  const [pickupAt,setPickupAt]=useState(new Date(Date.now()+24*60*60*1000)),[returnAt,setReturnAt]=useState(new Date(Date.now()+48*60*60*1000));
+  const [datePicker,setDatePicker]=useState<'pickup'|'return'|null>(null),[paymentMethod,setPaymentMethod]=useState<'CASH'|'TRANSFER'|'SEPAY'>('CASH');
+  const [voucherCode,setVoucherCode]=useState(''),[voucherPreview,setVoucherPreview]=useState<{finalRentalAmount:string;discountAmount:string}|null>(null);
+  const [checkout,setCheckout]=useState<Checkout|null>(null);
+  const [location,setLocation]=useState<Location.LocationObjectCoords|null>(null);
+  const [reservations,setReservations]=useState<Reservation[]>([]),[batteryAvailability,setBatteryAvailability]=useState<Record<number,number>>({});
+  const [notifications,setNotifications]=useState<Notice[]>([]),[unreadCount,setUnreadCount]=useState(0);
+  const [issueType,setIssueType]=useState<'BREAKDOWN'|'LOW_BATTERY'|'ACCIDENT'|'OTHER'>('LOW_BATTERY');
+  const [issueSeverity,setIssueSeverity]=useState<'LOW'|'MEDIUM'|'HIGH'|'CRITICAL'>('MEDIUM');
+  const [issueDescription,setIssueDescription]=useState('');
+  const [reviewRating,setReviewRating]=useState(5),[reviewComment,setReviewComment]=useState('');
+  const [profileName,setProfileName]=useState(''),[profilePhone,setProfilePhone]=useState('');
+  const [currentPassword,setCurrentPassword]=useState(''),[newPassword,setNewPassword]=useState('');
+  const [pushEnabled,setPushEnabled]=useState(false),[pushToken,setPushToken]=useState(''),[locationKey,setLocationKey]=useState(0);
+
+  const refresh = useCallback(()=>setRefreshKey(value=>value+1),[]);
+  const loadBookingDetail = useCallback(async (id:number) => {
+    if (!token) return;
+    setBusy(true);setError('');
+    const results=await Promise.allSettled([
+      api<Booking>('/bookings/'+id,token),
+      api<PaymentSummary>('/bookings/'+id+'/payments/summary',token),
+      api<Payment[]>('/bookings/'+id+'/payments',token),
+      api<StatusHistory[]>('/bookings/'+id+'/history',token),
+      api<{rating:number;comment:string|null}|null>('/bookings/'+id+'/review',token),
+      api<BookingIssue[]>('/bookings/'+id+'/issues',token),
+    ]);
+    if(results[0].status==='fulfilled'){setBookingDetail(results[0].value);setSelectedBooking(results[0].value);}
+    else setError(errorText(results[0].reason));
+    if(results[1].status==='fulfilled')setPaymentSummary(results[1].value);
+    if(results[2].status==='fulfilled')setPayments(list(results[2].value));
+    if(results[3].status==='fulfilled')setHistory(list(results[3].value));
+    if(results[4].status==='fulfilled')setExistingReview(results[4].value);
+    if(results[5].status==='fulfilled')setIssues(list(results[5].value));
+    setBusy(false);
+  },[token]);
+
+  useEffect(()=>{
+    let active=true;
+    void(async()=>{
+      try{
+        const saved=await session.get();
+        const savedPush=await session.getPushToken();
+        if(saved){
+          const current=await api<User>('/users/me',saved);
+          if(current.role==='CUSTOMER'&&active){setToken(saved);setUser(current);setProfileName(current.fullName||'');setProfilePhone(current.phone||'');setPushToken(savedPush||'');setPushEnabled(Boolean(savedPush));if(savedPush)void api('/notifications/devices/register',saved,{expoPushToken:savedPush,deviceName:Device.modelName||'Android'}).catch(()=>{});}
+          else await session.clear();
+        }
+      }catch(e){await session.clear();if(active&&e instanceof ApiError&&e.status!==401)setError(errorText(e));}
+      finally{if(active)setReady(true);}
+    })();
+    return()=>{active=false;};
+  },[]);
+
+  useEffect(()=>{
+    if(!token)return;
+    let active=true;
+    void(async()=>{
+      setBusy(true);setError('');
+      try{
+        if(tab==='home'||tab==='map'){
+          const [stationData,vehicleData]=await Promise.all([
+            api<Station[]|{items:Station[]}>('/stations',token),
+            tab==='home'?api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token):Promise.resolve([] as Vehicle[]),
+          ]);
+          if(active){setStations(list(stationData).filter(x=>x.isActive!==false));if(tab==='home')setVehicles(list(vehicleData));}
+        }else if(tab==='vehicles'){
+          const data=await api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token);if(active)setVehicles(list(data));
+        }else if(tab==='bookings'){
+          const data=await api<Booking[]|{items:Booking[]}>('/bookings/my',token);if(active)setBookings(list(data));
+        }else if(tab==='profile'){
+          const data=await api<User>('/users/me',token);if(active){setUser(data);setProfileName(data.fullName||'');setProfilePhone(data.phone||'');}
+        }
+      }catch(e){if(active){setError(errorText(e));if(e instanceof ApiError&&[401,403].includes(e.status)){await session.clear();setToken('');setUser(null);}}}
+      finally{if(active)setBusy(false);}
+    })();
+    return()=>{active=false;};
+  },[token,tab,refreshKey]);
+
+  useEffect(()=>{
+    if(!token)return;
+    let active=true;
+    void api<number>('/notifications/unread-count',token).then(v=>{if(active)setUnreadCount(Number(v||0));}).catch(()=>{});
+    return()=>{active=false;};
+  },[token,refreshKey]);
+
+  useEffect(()=>{
+    if(!token||tab!=='map')return;
+    let active=true;
+    void(async()=>{
+      try{
+        const permission=await Location.requestForegroundPermissionsAsync();
+        if(permission.status!=='granted'){if(active)setNotice('Bạn có thể xem trạm trên bản đồ và bật vị trí để sắp xếp trạm gần nhất.');return;}
+        const current=await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Balanced});
+        if(active)setLocation(current.coords);
+      }catch{if(active)setNotice('Không lấy được vị trí hiện tại. Bạn vẫn có thể xem danh sách trạm.');}
+    })();
+    return()=>{active=false;};
+  },[token,tab,locationKey]);
+
+  useEffect(()=>{
+    if(!token)return;
+    const received=Notifications.addNotificationReceivedListener(()=>setUnreadCount(value=>value+1));
+    const response=Notifications.addNotificationResponseReceivedListener(event=>{
+      const bookingId=Number(event.notification.request.content.data?.bookingId);
+      if(bookingId>0){const item=bookings.find(b=>b.id===bookingId)||({id:bookingId} as Booking);setSelectedBooking(item);setModal('booking-detail');void loadBookingDetail(bookingId);}
+      else setModal('notifications');
+    });
+    return()=>{received.remove();response.remove();};
+  },[token,bookings,loadBookingDetail]);
+
+  const filteredVehicles=useMemo(()=>vehicles.filter(v=>{
+    const text=[v.model?.brand,v.model?.name,v.code,v.licensePlate,v.station?.name].join(' ').toLowerCase();
+    return text.includes(search.trim().toLowerCase())&&(!onlyAvailable||v.status==='ACTIVE');
+  }),[vehicles,search,onlyAvailable]);
+  const sortedStations=useMemo(()=>stations.map(station=>({
+    ...station,
+    distance:location?distanceKm(location.latitude,location.longitude,Number(station.latitude),Number(station.longitude)):null,
+  })).sort((a,b)=>(a.distance??999999)-(b.distance??999999)),[stations,location]);
+  const rentalEstimate=useMemo(()=>{
+    const days=Math.max(1,Math.ceil((returnAt.getTime()-pickupAt.getTime())/86400000));
+    return days*Number(selectedVehicle?.dailyRate||0);
+  },[pickupAt,returnAt,selectedVehicle]);
+
+  async function authenticate(){
+    setError('');setNotice('');
+    if(!email.trim()||password.length<6||(isRegister&&!authName.trim())){setError('Vui lòng nhập đủ thông tin. Mật khẩu tối thiểu 6 ký tự.');return;}
+    setBusy(true);
+    try{
+      const result=await api<{accessToken:string}>('/auth/'+(isRegister?'register':'login'),undefined,{
+        email:email.trim(),password,...(isRegister?{fullName:authName.trim(),phone:authPhone.trim()||undefined}:{}),
+      });
+      const current=await api<User>('/users/me',result.accessToken);
+      if(current.role!=='CUSTOMER')throw new Error('Ứng dụng dành cho khách hàng. Admin và Staff tiếp tục sử dụng website VoltGo.');
+      await session.save(result.accessToken);setToken(result.accessToken);setUser(current);
+      const savedPush=await session.getPushToken();if(savedPush){await api('/notifications/devices/register',result.accessToken,{expoPushToken:savedPush,deviceName:Device.modelName||'Android'}).catch(()=>{});setPushToken(savedPush);setPushEnabled(true);}
+      setProfileName(current.fullName||'');setProfilePhone(current.phone||'');setPassword('');
+    }catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+
+  async function logout(){
+    const registeredPush=pushToken||await session.getPushToken();
+    let pushUnregistered=!registeredPush;
+    if(token&&registeredPush){try{await api('/notifications/devices/unregister',token,{expoPushToken:registeredPush});pushUnregistered=true;}catch{pushUnregistered=false;}}
+    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
+  }
+
+  async function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');setVehicleReviews([]);setVehicleReviewSummary({total:0,averageRating:null});try{const result=await api<{items:VehicleReview[];total:number;averageRating:number|null}>('/vehicles/'+vehicle.id+'/reviews');setVehicleReviews(list(result.items));setVehicleReviewSummary({total:result.total,averageRating:result.averageRating});}catch{}}
+  function startBooking(vehicle:Vehicle){
+    setSelectedVehicle(vehicle);setPickupAt(new Date(Date.now()+24*60*60*1000));setReturnAt(new Date(Date.now()+48*60*60*1000));
+    setPaymentMethod('CASH');setVoucherCode('');setVoucherPreview(null);setModal('booking');
+  }
+  async function previewVoucher(){
+    if(!voucherCode.trim()||!selectedVehicle){setError('Nhập mã ưu đãi trước.');return;}
+    setBusy(true);setError('');
+    try{
+      const data=await api<{finalRentalAmount:string;discountAmount:string}>('/vouchers/preview',token,{code:voucherCode.trim(),rentalAmount:rentalEstimate});
+      setVoucherPreview(data);setNotice('Mã ưu đãi hợp lệ.');
+    }catch(e){setVoucherPreview(null);setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+
+  async function createBooking(){
+    if(!selectedVehicle)return;
+    if(returnAt<=pickupAt||pickupAt<=new Date()){setError('Thời gian nhận và trả xe không hợp lệ.');return;}
+    setBusy(true);setError('');
+    try{
+      const created=await api<Booking>('/bookings',token,{
+        vehicleId:selectedVehicle.id,pickupAt:pickupAt.toISOString(),returnAt:returnAt.toISOString(),
+        preferredPaymentMethod:paymentMethod,...(voucherPreview?{voucherCode:voucherCode.trim()}:{}),
+      });
+      setModal('booking-detail');setSelectedBooking(created);setBookingDetail(created);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);
+      refresh();
+      await loadBookingDetail(created.id);
+      if(paymentMethod==='SEPAY')await startCheckout(created.id);
+      else setNotice(paymentMethod==='CASH'?'Đã tạo đơn. Bạn thanh toán tại trạm theo hướng dẫn của nhân viên.':'Đã tạo đơn. Nhân viên sẽ xác nhận khoản chuyển khoản khi đối soát.');
+    }catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+
+  async function startCheckout(bookingId:number){
+    setBusy(true);setError('');
+    try{
+      const result=await api<Checkout>('/payments/sepay/bookings/'+bookingId+'/checkout',token,{purpose:'BOOKING'});
+      setCheckout(result);setModal('checkout');
+    }catch(e){setError(errorText(e));setNotice('Đơn thuê đã được tạo. Bạn có thể thử thanh toán lại trong chi tiết đơn khi cấu hình SePay sẵn sàng.');}
+    finally{setBusy(false);}
+  }
+  const checkoutHtml=useMemo(()=>{
+    if(!checkout)return '';
+    const fields=Object.entries(checkout.fields).map(([key,value])=>'<input type="hidden" name="'+escapeHtml(key)+'" value="'+escapeHtml(String(value))+'"/>').join('');
+    return '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><p>Đang chuyển tới cổng thanh toán SePay...</p><form id="checkout" method="'+escapeHtml(checkout.method||'POST')+'" action="'+escapeHtml(checkout.action)+'">'+fields+'</form><script>document.getElementById("checkout").submit();</script></body></html>';
+  },[checkout]);
+
+  async function openBooking(item:Booking){
+    setSelectedBooking(item);setBookingDetail(item);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);
+    setModal('booking-detail');await loadBookingDetail(item.id);
+  }
+  async function cancelBooking(){
+    if(!selectedBooking)return;
+    setBusy(true);setError('');
+    try{await api('/bookings/'+selectedBooking.id+'/cancel',token,{reason:'Khách hàng yêu cầu hủy đơn'},'PATCH');setNotice('Đã gửi yêu cầu hủy đơn.');await loadBookingDetail(selectedBooking.id);refresh();}
+    catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+
+  async function openSwap(){
+    setModal('swap');setBusy(true);setError('');
+    try{
+      const [mine,availability,myBookings]=await Promise.all([
+        api<Reservation[]>('/batteries/reservations/my',token),
+        api<Array<{stationId:number;availableBatteryCount:number}>>('/battery-swap/availability'),
+        api<Booking[]>('/bookings/my',token),
+      ]);
+      setReservations(list(mine));setBookings(list(myBookings));setBatteryAvailability(Object.fromEntries(list(availability).map(x=>[x.stationId,x.availableBatteryCount])));
+    }catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+  async function reserveBattery(booking:Booking){
+    const stationId=booking.vehicle?.station?.id;
+    if(!stationId){setError('Chưa xác định được trạm hiện tại của xe trong đơn. Vui lòng liên hệ nhân viên.');return;}
+    setBusy(true);setError('');
+    try{
+      await api('/batteries/reservations',token,{stationId,bookingId:booking.id});
+      const mine=await api<Reservation[]>('/batteries/reservations/my',token);setReservations(list(mine));
+      setNotice('Đã giữ lượt đổi pin. Vui lòng đến đúng trạm trong thời hạn hiển thị.');
+    }catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+  async function cancelReservation(id:number){
+    setBusy(true);setError('');
+    try{await api('/batteries/reservations/'+id+'/cancel',token,undefined,'PATCH');setReservations(old=>old.map(x=>x.id===id?{...x,status:'CANCELLED'}:x));}
+    catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+
+  async function openNotifications(){
+    setModal('notifications');setBusy(true);setError('');
+    try{const [items,count]=await Promise.all([
+      api<Notice[]>('/notifications',token),api<number>('/notifications/unread-count',token),
+    ]);setNotifications(list(items));setUnreadCount(Number(count||0));}
+    catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+  async function markNotificationRead(item:Notice){
+    if(item.readAt)return;
+    try{await api('/notifications/'+item.id+'/read',token,undefined,'PATCH');setNotifications(old=>old.map(x=>x.id===item.id?{...x,readAt:new Date().toISOString()}:x));setUnreadCount(v=>Math.max(0,v-1));}
+    catch(e){setError(errorText(e));}
+  }
+  async function markAllNotificationsRead(){
+    try{await api('/notifications/read-all',token,undefined,'PATCH');setNotifications(old=>old.map(x=>({...x,readAt:new Date().toISOString()})));setUnreadCount(0);}
+    catch(e){setError(errorText(e));}
+  }
+
+  async function submitIssue(){
+    if(!selectedBooking||issueDescription.trim().length<10){setError('Mô tả sự cố cần ít nhất 10 ký tự.');return;}
+    setBusy(true);setError('');
+    try{
+      let coords:Location.LocationObjectCoords|null=null;
+      try{const permission=await Location.requestForegroundPermissionsAsync();if(permission.status==='granted')coords=(await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Balanced})).coords;}catch{}
+      await api('/bookings/'+selectedBooking.id+'/issues',token,{
+        issueType,severity:issueSeverity,description:issueDescription.trim(),
+        ...(coords?{latitude:coords.latitude,longitude:coords.longitude}:{}),
+      });
+      setModal('booking-detail');setIssueDescription('');setNotice('Đã gửi báo cáo sự cố cho nhân viên.');await loadBookingDetail(selectedBooking.id);
+    }catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+  async function submitReview(){
+    if(!selectedBooking)return;
+    setBusy(true);setError('');
+    try{
+      await api('/bookings/'+selectedBooking.id+'/review',token,{rating:reviewRating,comment:reviewComment.trim()||undefined});
+      setModal('booking-detail');setNotice('Cảm ơn bạn đã đánh giá chuyến đi.');setReviewComment('');await loadBookingDetail(selectedBooking.id);
+    }catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+
+  async function saveProfile(){
+    setBusy(true);setError('');
+    try{const updated=await api<User>('/users/me',token,{fullName:profileName.trim(),phone:profilePhone.trim()||null},'PATCH');setUser(updated);setModal(null);setNotice('Đã cập nhật hồ sơ.');}
+    catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+  async function changePassword(){
+    setBusy(true);setError('');
+    try{await api('/users/me/password',token,{currentPassword,newPassword},'PATCH');setCurrentPassword('');setNewPassword('');setModal(null);setNotice('Đã đổi mật khẩu.');}
+    catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+  async function enablePush(){
+    setBusy(true);setError('');
+    try{
+      if(!Device.isDevice)throw new Error('Thông báo đẩy cần chạy trên điện thoại Android thật.');
+      const permission=await Notifications.getPermissionsAsync();
+      const final=permission.status==='granted'?permission:await Notifications.requestPermissionsAsync();
+      if(final.status!=='granted')throw new Error('Bạn chưa cấp quyền thông báo cho VoltGo.');
+      const projectId=Constants.expoConfig?.extra?.eas?.projectId||Constants.easConfig?.projectId;
+      if(!projectId)throw new Error('Cần cấu hình EAS projectId trước khi đăng ký thông báo đẩy. Xem mobile/README.md.');
+      const push=await Notifications.getExpoPushTokenAsync({projectId});
+      await api('/notifications/devices/register',token,{expoPushToken:push.data,deviceName:Device.modelName||'Android'});
+      await session.savePushToken(push.data);setPushToken(push.data);setPushEnabled(true);setNotice('Đã bật thông báo đẩy cho VoltGo.');
+    }catch(e){setError(errorText(e));}
+    finally{setBusy(false);}
+  }
+
+  function requestCurrentLocation(){setLocationKey(value=>value+1);}
+
+  function openDirections(station:Station){
+    const url='https://www.google.com/maps/dir/?api=1&destination='+station.latitude+','+station.longitude;
+    void Linking.openURL(url).catch(()=>setError('Không thể mở ứng dụng bản đồ.'));
+  }
+
+  if(!ready)return <SafeAreaView style={styles.center}><ActivityIndicator size="large" color="#087d58"/></SafeAreaView>;
+  if(!user)return <SafeAreaView style={styles.root}><ScrollView contentContainerStyle={styles.auth} keyboardShouldPersistTaps="handled">
+    <Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text>
+    <Text style={styles.authTitle}>{isRegister?'Tạo tài khoản':'Chào mừng trở lại'}</Text>
+    <Text style={styles.muted}>Di chuyển xanh, khám phá tự do.</Text>
+    {isRegister&&<Field label="Họ và tên" value={authName} onChangeText={setAuthName} placeholder="Nguyễn Văn A"/>}
+    <Field label="Email" value={email} onChangeText={setEmail} placeholder="ban@example.com" keyboardType="email-address"/>
+    {isRegister&&<Field label="Số điện thoại" value={authPhone} onChangeText={setAuthPhone} placeholder="09..." keyboardType="phone-pad"/>}
+    <Field label="Mật khẩu" value={password} onChangeText={setPassword} secureTextEntry placeholder="Tối thiểu 6 ký tự"/>
+    {!!error&&<Text style={styles.error}>{error}</Text>}
+    <ActionButton title={busy?'Đang xử lý...':isRegister?'Đăng ký tài khoản':'Đăng nhập'} onPress={()=>void authenticate()} disabled={busy}/>
+    <Pressable onPress={()=>{setIsRegister(!isRegister);setError('');}}><Text style={styles.link}>{isRegister?'Đã có tài khoản? Đăng nhập':'Chưa có tài khoản? Đăng ký ngay'}</Text></Pressable>
+    <Text style={styles.smallCenter}>Ứng dụng dành cho khách hàng VoltGo. Nhân viên và quản trị viên sử dụng website.</Text>
+  </ScrollView></SafeAreaView>;
+
+  const tabs:{id:Tab;label:string;icon:string}[]=[
+    {id:'home',label:'Trang chủ',icon:'⌂'},{id:'map',label:'Bản đồ',icon:'⌖'},
+    {id:'vehicles',label:'Xe điện',icon:'⚡'},{id:'bookings',label:'Đơn thuê',icon:'▤'},
+    {id:'profile',label:'Cá nhân',icon:'○'},
+  ];
+  const defaultRegion:Region=location?{latitude:location.latitude,longitude:location.longitude,latitudeDelta:.035,longitudeDelta:.035}:
+    {latitude:stations.length?Number(stations[0].latitude):16.0544,longitude:stations.length?Number(stations[0].longitude):108.2022,latitudeDelta:.08,longitudeDelta:.08};
+  const vehicleImage=(vehicle:Vehicle)=>vehicle.images?.[0]?.imageUrl||vehicle.model?.imageUrl||undefined;
+
+  return <SafeAreaView style={styles.root}>
+    <View style={styles.header}><View><Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text><Text style={styles.headerSub}>DI CHUYỂN XANH MỖI NGÀY</Text></View><Pressable style={styles.bell} onPress={()=>void openNotifications()}><Text style={styles.bellText}>♧</Text>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>9?'9+':unreadCount}</Text>}</Pressable></View>
+    {!!notice&&<Pressable onPress={()=>setNotice('')} style={styles.notice}><Text style={styles.noticeText}>{notice}  ×</Text></Pressable>}
+    {!!error&&<Pressable onPress={()=>setError('')} style={styles.errorBanner}><Text style={styles.error}>{error}  ×</Text></Pressable>}
+    <ScrollView style={styles.flex} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={busy} onRefresh={refresh} tintColor="#087d58"/>}>
+      {tab==='home'&&<View style={styles.gap}>
+        <View style={styles.hero}><Text style={styles.eyebrow}>VOLTGO · ĐÀ NẴNG</Text><Text style={styles.heroTitle}>Đi xa hơn.{'\n'}Xanh hơn mỗi ngày.</Text><Text style={styles.heroText}>Chọn chiếc xe phù hợp và bắt đầu hành trình của bạn.</Text><ActionButton title="Khám phá xe điện  →" onPress={()=>setTab('vehicles')}/></View>
+        <View style={styles.quickGrid}>
+          <Pressable style={styles.quickCard} onPress={()=>setTab('map')}><Text style={styles.quickIcon}>⌖</Text><Text style={styles.cardTitle}>Trạm gần bạn</Text><Text style={styles.muted}>Tìm điểm nhận xe</Text></Pressable>
+          <Pressable style={styles.quickCard} onPress={()=>void openSwap()}><Text style={styles.quickIcon}>↻</Text><Text style={styles.cardTitle}>Đổi pin</Text><Text style={styles.muted}>Giữ lượt tại trạm</Text></Pressable>
+          <Pressable style={styles.quickCard} onPress={()=>void openNotifications()}><Text style={styles.quickIcon}>♧</Text><Text style={styles.cardTitle}>Thông báo</Text><Text style={styles.muted}>{unreadCount} chưa đọc</Text></Pressable>
+        </View>
+        <View style={styles.rowBetween}><ScreenTitle title="Xe nổi bật" subtitle="Xe đang sẵn sàng cho thuê"/><Pressable onPress={()=>setTab('vehicles')}><Text style={styles.link}>Xem tất cả</Text></Pressable></View>
+        {vehicles.filter(v=>v.status==='ACTIVE').slice(0,4).map(v=><Pressable key={v.id} style={styles.vehicleCard} onPress={()=>openVehicle(v)}>
+          {vehicleImage(v)?<Image source={{uri:vehicleImage(v)}} style={styles.vehicleImage}/>:<View style={styles.imagePlaceholder}><Text style={styles.quickIcon}>⚡</Text></View>}
+          <View style={styles.vehicleInfo}><Text style={styles.cardTitle}>{v.model?.brand} {v.model?.name}</Text><Text style={styles.muted}>{v.station?.name||'Chưa có trạm'}</Text><Text style={styles.price}>{money(v.dailyRate)} <Text style={styles.muted}>/ ngày</Text></Text></View><StatusPill status={v.status}/>
+        </Pressable>)}
+        <ScreenTitle title="Trạm xe" subtitle="Các điểm nhận và trả xe VoltGo"/>
+        {stations.slice(0,3).map(st=><Pressable key={st.id} style={styles.stationCard} onPress={()=>openDirections(st)}><Text style={styles.cardTitle}>{st.name}</Text><Text style={styles.muted}>{st.address}</Text><Text style={styles.link}>Chỉ đường ↗</Text></Pressable>)}
+      </View>}
+
+      {tab==='map'&&<View style={styles.gap}>
+        <ScreenTitle title="Trạm xe quanh bạn" subtitle={location?'Đã xác định vị trí hiện tại':'Bật quyền vị trí để tìm trạm gần nhất'}/>
+        <View style={styles.mapWrap}><MapView style={styles.map} initialRegion={defaultRegion} showsUserLocation={!!location} showsMyLocationButton>
+          {stations.map(st=><Marker key={st.id} coordinate={{latitude:Number(st.latitude),longitude:Number(st.longitude)}} title={st.name} description={st.address} pinColor="#0b8b62" onCalloutPress={()=>openDirections(st)}/>)}
+        </MapView></View>
+        {!location&&<ActionButton title="Cho phép truy cập vị trí" secondary onPress={requestCurrentLocation}/>}
+        <ScreenTitle title="Danh sách trạm" subtitle="Sắp xếp theo khoảng cách nếu có vị trí"/>
+        {sortedStations.map(st=><Panel key={st.id}><Text style={styles.cardTitle}>{st.name}</Text><Text style={styles.muted}>{st.address}</Text><View style={styles.rowBetween}>{st.distance!==null&&<Text style={styles.distance}>{st.distance.toFixed(1)} km</Text>}<Pressable onPress={()=>openDirections(st)}><Text style={styles.link}>Chỉ đường ↗</Text></Pressable></View></Panel>)}
+      </View>}
+
+      {tab==='vehicles'&&<View style={styles.gap}>
+        <ScreenTitle title="Chọn xe điện" subtitle="Tìm xe phù hợp với hành trình của bạn"/>
+        <TextInput style={styles.input} value={search} onChangeText={setSearch} placeholder="Tìm theo tên xe, mã xe hoặc trạm..."/>
+        <Pressable style={styles.filterToggle} onPress={()=>setOnlyAvailable(v=>!v)}><Text style={styles.filterText}>{onlyAvailable?'✓':'○'}  Chỉ hiển thị xe sẵn sàng</Text></Pressable>
+        {filteredVehicles.map(v=><Pressable key={v.id} style={styles.vehicleCard} onPress={()=>openVehicle(v)}>
+          {vehicleImage(v)?<Image source={{uri:vehicleImage(v)}} style={styles.vehicleImage}/>:<View style={styles.imagePlaceholder}><Text style={styles.quickIcon}>⚡</Text></View>}
+          <View style={styles.vehicleInfo}><Text style={styles.cardTitle}>{v.model?.brand} {v.model?.name}</Text><Text style={styles.muted}>{v.code} · {v.station?.name||'Chưa có trạm'}</Text><Text style={styles.price}>{money(v.dailyRate)} <Text style={styles.muted}>/ ngày</Text></Text></View><StatusPill status={v.status}/>
+        </Pressable>)}
+        {!busy&&filteredVehicles.length===0&&<Text style={styles.empty}>Không tìm thấy xe phù hợp.</Text>}
+      </View>}
+
+      {tab==='bookings'&&<View style={styles.gap}>
+        <ScreenTitle title="Đơn thuê của tôi" subtitle="Theo dõi lịch thuê và thanh toán"/>
+        {bookings.map(b=><Pressable key={b.id} style={styles.bookingCard} onPress={()=>void openBooking(b)}>
+          <View style={styles.rowBetween}><Text style={styles.cardTitle}>Đơn thuê #{b.id}</Text><StatusPill status={b.status}/></View>
+          <Text style={styles.bodyText}>{b.vehicle?.model?.brand} {b.vehicle?.model?.name} · {b.vehicle?.code}</Text>
+          <Text style={styles.muted}>Nhận: {dateText(b.pickupAt)}</Text><Text style={styles.muted}>Trả: {dateText(b.returnAt)}</Text>
+          <View style={styles.rowBetween}><Text style={styles.price}>{money(b.rentalAmount)}</Text><Text style={styles.link}>Chi tiết →</Text></View>
+        </Pressable>)}
+        {!busy&&bookings.length===0&&<Text style={styles.empty}>Bạn chưa có đơn thuê nào.</Text>}
+      </View>}
+
+      {tab==='profile'&&<View style={styles.gap}>
+        <ScreenTitle title="Tài khoản" subtitle="Quản lý thông tin và tiện ích cá nhân"/>
+        <Panel><Text style={styles.profileAvatar}>{(user.fullName||'V').slice(0,1).toUpperCase()}</Text><Text style={styles.profileName}>{user.fullName}</Text><Text style={styles.muted}>{user.email}</Text><Text style={styles.muted}>{user.phone||'Chưa cập nhật số điện thoại'}</Text></Panel>
+        <ActionButton title="Chỉnh sửa hồ sơ" secondary onPress={()=>setModal('profile-edit')}/>
+        <ActionButton title="Đổi mật khẩu" secondary onPress={()=>setModal('password')}/>
+        <ActionButton title="Thông báo của tôi" secondary onPress={()=>void openNotifications()}/>
+        <ActionButton title={pushEnabled?'Đã bật thông báo đẩy':'Bật thông báo đẩy trên điện thoại'} secondary onPress={()=>void enablePush()} disabled={pushEnabled||busy}/>
+        <ActionButton title="Giữ pin / Đổi pin" secondary onPress={()=>void openSwap()}/>
+        <ActionButton title="Đăng xuất" onPress={()=>void logout()}/>
+        <Text style={styles.smallCenter}>VoltGo Mobile · Dành cho khách hàng</Text>
+      </View>}
+    </ScrollView>
+    <View style={styles.bottomNav}>{tabs.map(item=><Pressable key={item.id} onPress={()=>{setTab(item.id);setModal(null);}} style={styles.navItem}><Text style={[styles.navIcon,tab===item.id&&styles.navActive]}>{item.icon}</Text><Text style={[styles.navLabel,tab===item.id&&styles.navActive]}>{item.label}</Text></Pressable>)}</View>
+
+    <Modal visible={modal!==null} animationType="slide" onRequestClose={()=>{setModal(null);setCheckout(null);}}>
+      <SafeAreaView style={styles.modalRoot}>
+        <View style={styles.modalHeader}><Pressable onPress={()=>{setModal(null);setCheckout(null);}}><Text style={styles.link}>← Đóng</Text></Pressable><Text style={styles.modalHeading}>
+          {modal==='vehicle'?'Chi tiết xe':modal==='booking'?'Đặt thuê xe':modal==='booking-detail'?'Chi tiết đơn thuê':modal==='checkout'?'Thanh toán SePay':modal==='swap'?'Đổi pin':modal==='notifications'?'Thông báo':modal==='issue'?'Báo cáo sự cố':modal==='review'?'Đánh giá xe':modal==='profile-edit'?'Chỉnh sửa hồ sơ':'Đổi mật khẩu'}
+        </Text><View style={{width:42}}/></View>
+        {!!error&&<Text style={styles.error}>{error}</Text>}
+        {modal==='vehicle'&&selectedVehicle&&<ScrollView contentContainerStyle={styles.modalBody}>
+          {vehicleImage(selectedVehicle)?<Image source={{uri:vehicleImage(selectedVehicle)}} style={styles.detailImage}/>:<View style={styles.detailImagePlaceholder}><Text style={styles.quickIcon}>⚡</Text></View>}
+          <Text style={styles.screenTitle}>{selectedVehicle.model?.brand} {selectedVehicle.model?.name}</Text><StatusPill status={selectedVehicle.status}/>
+          <Text style={styles.bodyText}>{selectedVehicle.model?.specifications||'Thông tin xe đang được cập nhật.'}</Text>
+          <Panel><Text style={styles.cardTitle}>Thông tin thuê</Text><Text>Giá thuê: {money(selectedVehicle.dailyRate)} / ngày</Text><Text>Tiền cọc: {money(selectedVehicle.depositAmount)}</Text><Text>Mã xe: {selectedVehicle.code}</Text><Text>Biển số: {selectedVehicle.licensePlate}</Text><Text>Trạm: {selectedVehicle.station?.name}</Text><Text>{selectedVehicle.station?.address}</Text></Panel>
+          <Panel><Text style={styles.cardTitle}>Đánh giá khách hàng</Text><Text style={styles.price}>{vehicleReviewSummary.averageRating===null?'Chưa có đánh giá':vehicleReviewSummary.averageRating+' / 5 ★'}</Text><Text style={styles.muted}>{vehicleReviewSummary.total} lượt đánh giá</Text>{vehicleReviews.slice(0,8).map(review=><View key={review.id} style={styles.historyRow}><Text style={styles.cardTitle}>{review.rating}/5 ★</Text><Text>{review.comment||'Khách hàng không để lại nhận xét.'}</Text><Text style={styles.muted}>{dateText(review.createdAt)}</Text></View>)}</Panel>
+          <ActionButton title="Đặt thuê xe này" disabled={selectedVehicle.status!=='ACTIVE'} onPress={()=>startBooking(selectedVehicle)}/>
+        </ScrollView>}
+
+        {modal==='booking'&&selectedVehicle&&<ScrollView contentContainerStyle={styles.modalBody}>
+          <Text style={styles.cardTitle}>{selectedVehicle.model?.brand} {selectedVehicle.model?.name}</Text>
+          <Text style={styles.muted}>Trạm nhận: {selectedVehicle.station?.name}</Text>
+          <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>Thời gian nhận xe</Text><ActionButton secondary title={dateText(pickupAt.toISOString())} onPress={()=>setDatePicker('pickup')}/></View>
+          <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>Thời gian trả xe</Text><ActionButton secondary title={dateText(returnAt.toISOString())} onPress={()=>setDatePicker('return')}/></View>
+          {datePicker&&<DateTimePicker value={datePicker==='pickup'?pickupAt:returnAt} mode="datetime" display={Platform.OS==='ios'?'spinner':'default'} minimumDate={datePicker==='return'?pickupAt:new Date()} onChange={(event,date)=>{if(event.type==='set'&&date){if(datePicker==='pickup')setPickupAt(date);else setReturnAt(date);}setDatePicker(null);}}/>}
+          <Panel><Text style={styles.cardTitle}>Chi phí dự kiến</Text><Text>Tiền thuê: {money(rentalEstimate)}</Text><Text>Tiền cọc: {money(selectedVehicle.depositAmount)}</Text><Text style={styles.price}>Tổng dự kiến: {money(rentalEstimate+Number(selectedVehicle.depositAmount))}</Text></Panel>
+          <Field label="Mã voucher (không bắt buộc)" value={voucherCode} onChangeText={v=>{setVoucherCode(v);setVoucherPreview(null);}} placeholder="Nhập mã ưu đãi"/>
+          <ActionButton title="Kiểm tra voucher" secondary onPress={()=>void previewVoucher()} disabled={busy}/>
+          {voucherPreview&&<Text style={styles.successText}>Giảm {money(voucherPreview.discountAmount)} · Còn {money(voucherPreview.finalRentalAmount)}</Text>}
+          <Text style={styles.fieldLabel}>Phương thức thanh toán</Text>
+          {(['CASH','TRANSFER','SEPAY'] as const).map(method=><Pressable key={method} onPress={()=>setPaymentMethod(method)} style={[styles.choice,paymentMethod===method&&styles.choiceActive]}><Text style={styles.choiceTitle}>{paymentMethod===method?'◉':'○'}  {method==='CASH'?'Tiền mặt tại trạm':method==='TRANSFER'?'Chuyển khoản ngân hàng':'SePay · Thanh toán trực tuyến'}</Text></Pressable>)}
+          <Text style={styles.muted}>Tiền thuê và tiền cọc được thanh toán trong cùng một lượt nếu chọn SePay. Với tiền mặt/chuyển khoản, nhân viên xác nhận khi đối soát.</Text>
+          <ActionButton title={busy?'Đang tạo đơn...':'Xác nhận đặt xe'} onPress={()=>void createBooking()} disabled={busy}/>
+        </ScrollView>}
+
+        {modal==='booking-detail'&&<ScrollView contentContainerStyle={styles.modalBody}>
+          {!bookingDetail?<ActivityIndicator color="#087d58"/>:<>
+            <View style={styles.rowBetween}><Text style={styles.screenTitle}>Đơn #{bookingDetail.id}</Text><StatusPill status={bookingDetail.status}/></View>
+            <Panel><Text style={styles.cardTitle}>{bookingDetail.vehicle?.model?.brand} {bookingDetail.vehicle?.model?.name}</Text><Text>{bookingDetail.vehicle?.code} · {bookingDetail.vehicle?.station?.name}</Text><Text>Nhận: {dateText(bookingDetail.pickupAt)}</Text><Text>Trả: {dateText(bookingDetail.returnAt)}</Text><Text>Phương thức: {bookingDetail.preferredPaymentMethod||'CASH'}</Text><Text>Hạn giữ chỗ: {dateText(bookingDetail.holdExpiresAt||undefined)}</Text></Panel>
+            {paymentSummary&&<Panel><Text style={styles.cardTitle}>Tổng quan thanh toán</Text><Text>Tiền thuê: {money(paymentSummary.rental.collected)} / {money(paymentSummary.rental.amountDue)}</Text><Text>Tiền cọc đã thu: {money(paymentSummary.deposit.collected)}</Text><Text>Đã khấu trừ: {money(paymentSummary.deposit.deductions)}</Text><Text>Đã hoàn: {money(paymentSummary.deposit.refunded)}</Text><Text>Tiền cọc có thể hoàn: {money(paymentSummary.deposit.refundable)}</Text><Text>Phụ phí còn lại: {money(paymentSummary.extras.outstanding)}</Text></Panel>}
+            {bookingDetail.preferredPaymentMethod==='SEPAY'&&paymentSummary&&!['CANCELLED','EXPIRED','COMPLETED'].includes(bookingDetail.status)&&(paymentSummary.rental.outstanding>0||paymentSummary.deposit.collected<paymentSummary.deposit.amountExpected)&&<ActionButton title="Thanh toán tiền thuê + tiền cọc" onPress={()=>void startCheckout(bookingDetail.id)} disabled={busy}/>}
+            <ActionButton title="Làm mới trạng thái đơn và thanh toán" secondary onPress={()=>void loadBookingDetail(bookingDetail.id)} disabled={busy}/>
+            {bookingDetail.preferredPaymentMethod==='CASH'&&<Text style={styles.muted}>Vui lòng thanh toán tiền mặt tại trạm và nhận xác nhận từ nhân viên.</Text>}
+            {bookingDetail.preferredPaymentMethod==='TRANSFER'&&<Text style={styles.muted}>Vui lòng làm theo hướng dẫn chuyển khoản của nhân viên. Trạng thái sẽ cập nhật sau khi đối soát.</Text>}
+            <Text style={styles.sectionTitle}>Lịch sử giao dịch</Text>
+            {payments.map(p=><Panel key={p.id}><Text style={styles.cardTitle}>{p.purpose==='RENT'?'Tiền thuê':p.purpose==='DEPOSIT'?'Tiền cọc':p.purpose==='REFUND'?'Hoàn tiền':'Phụ phí'} · {money(p.amount)}</Text><Text style={styles.muted}>{p.method} · {dateText(p.createdAt)}</Text>{!!p.note&&<Text>{p.note}</Text>}</Panel>)}
+            {!!issues.length&&<><Text style={styles.sectionTitle}>Yêu cầu hỗ trợ</Text>{issues.map(issue=><Panel key={issue.id}><Text style={styles.cardTitle}>{issue.issueType==='LOW_BATTERY'?'Pin yếu':issue.issueType==='BREAKDOWN'?'Xe bị hỏng':issue.issueType==='ACCIDENT'?'Tai nạn':'Vấn đề khác'} · {statusLabel[issue.status]||issue.status}</Text><Text>{issue.description}</Text>{!!issue.resolutionNote&&<Text style={styles.muted}>Phản hồi: {issue.resolutionNote}</Text>}<Text style={styles.muted}>{dateText(issue.createdAt)}</Text></Panel>)}</>}
+            <Text style={styles.sectionTitle}>Lịch sử trạng thái</Text>
+            {history.map(h=><View key={h.id} style={styles.historyRow}><Text style={styles.cardTitle}>{statusLabel[h.toStatus]||h.toStatus}</Text><Text style={styles.muted}>{dateText(h.createdAt)} · {h.reason||''}</Text></View>)}
+            {['PENDING','CONFIRMED'].includes(bookingDetail.status)&&<ActionButton title="Yêu cầu hủy đơn" secondary onPress={()=>Alert.alert('Hủy đơn thuê','Bạn có chắc muốn gửi yêu cầu hủy đơn này?', [{text:'Không',style:'cancel'},{text:'Xác nhận hủy',style:'destructive',onPress:()=>void cancelBooking()}])} disabled={busy}/>}
+            {bookingDetail.status==='RENTING'&&<><ActionButton title="Báo cáo sự cố" secondary onPress={()=>setModal('issue')}/><ActionButton title="Giữ pin / Đổi pin" secondary onPress={()=>void openSwap()}/></>}
+            {bookingDetail.status==='COMPLETED'&&(existingReview?<Text style={styles.successText}>Bạn đã đánh giá chuyến đi này · {existingReview.rating}/5 ★</Text>:<ActionButton title="Đánh giá xe" secondary onPress={()=>setModal('review')}/>)}
+          </>}
+        </ScrollView>}
+
+        {modal==='checkout'&&checkout&&<View style={styles.flex}><Text style={styles.muted}>Không đóng ứng dụng khi đang chuyển tới cổng thanh toán. Sau khi SePay chuyển hướng về, hãy làm mới trạng thái giao dịch trong chi tiết đơn.</Text><WebView style={styles.flex} originWhitelist={['*']} source={{html:checkoutHtml}} onNavigationStateChange={nav=>{
+          if(nav.url.includes('/api/payments/sepay/return')||nav.url.includes('/bookings/')&&nav.url.includes('/payments')){
+            setCheckout(null);setModal('booking-detail');if(bookingDetail)void loadBookingDetail(bookingDetail.id);setNotice('Đã quay lại từ cổng thanh toán. Hãy kiểm tra trạng thái giao dịch.');
+          }
+        }}/></View>}
+
+        {modal==='swap'&&<ScrollView contentContainerStyle={styles.modalBody}>
+          <Text style={styles.muted}>Chỉ đơn đang thuê xe mới có thể giữ lượt đổi pin. Bạn cần đến đúng trạm xe đang được ghi nhận trong đơn.</Text>
+          <Text style={styles.sectionTitle}>Đơn đang sử dụng</Text>
+          {bookings.filter(b=>b.status==='RENTING').map(b=><Panel key={b.id}><Text style={styles.cardTitle}>Đơn #{b.id} · {b.vehicle?.model?.name}</Text><Text>{b.vehicle?.station?.name||'Chưa rõ trạm'}</Text><Text>Pin sẵn sàng tại trạm: {batteryAvailability[b.vehicle?.station?.id||0]??'—'}</Text><ActionButton title="Giữ lượt đổi pin" onPress={()=>void reserveBattery(b)} disabled={busy||!b.vehicle?.station?.id||!(batteryAvailability[b.vehicle?.station?.id||0]>0)}/></Panel>)}
+          <Text style={styles.sectionTitle}>Lượt giữ pin của tôi</Text>
+          {reservations.map(r=><Panel key={r.id}><Text style={styles.cardTitle}>Lượt #{r.id} · {statusLabel[r.status]||r.status}</Text><Text>{r.station?.name||'Trạm '+r.station?.id} · {r.vehicle?.code||'Xe thuê'}</Text><Text style={styles.muted}>Hết hạn: {dateText(r.expiresAt)}</Text>{r.status==='RESERVED'&&<ActionButton title="Hủy lượt giữ pin" secondary onPress={()=>void cancelReservation(r.id)} disabled={busy}/>}</Panel>)}
+          {!reservations.length&&<Text style={styles.empty}>Chưa có lượt giữ pin.</Text>}
+        </ScrollView>}
+
+        {modal==='notifications'&&<ScrollView contentContainerStyle={styles.modalBody}>
+          <View style={styles.rowBetween}><Text style={styles.sectionTitle}>Thông báo của bạn</Text><Pressable onPress={()=>void markAllNotificationsRead()}><Text style={styles.link}>Đọc tất cả</Text></Pressable></View>
+          {notifications.map(n=><Pressable key={n.id} onPress={()=>{void markNotificationRead(n);if(n.relatedBookingId){const b=bookings.find(x=>x.id===n.relatedBookingId)||({id:n.relatedBookingId} as Booking);setSelectedBooking(b);setModal('booking-detail');void loadBookingDetail(n.relatedBookingId);}}} style={[styles.noticeCard,!n.readAt&&styles.unreadCard]}><Text style={styles.cardTitle}>{n.title}</Text><Text>{n.message}</Text><Text style={styles.muted}>{dateText(n.createdAt)}</Text></Pressable>)}
+          {!notifications.length&&<Text style={styles.empty}>Chưa có thông báo.</Text>}
+        </ScrollView>}
+
+        {modal==='issue'&&<ScrollView contentContainerStyle={styles.modalBody}>
+          <Text style={styles.muted}>Báo cáo sẽ được gửi tới nhân viên phụ trách đơn thuê #{selectedBooking?.id}.</Text>
+          <Text style={styles.fieldLabel}>Loại sự cố</Text>
+          {(['LOW_BATTERY','BREAKDOWN','ACCIDENT','OTHER'] as const).map(v=><Pressable key={v} onPress={()=>setIssueType(v)} style={[styles.choice,issueType===v&&styles.choiceActive]}><Text>{issueType===v?'◉':'○'}  {v==='LOW_BATTERY'?'Pin yếu':v==='BREAKDOWN'?'Xe bị hỏng':v==='ACCIDENT'?'Tai nạn / va chạm':'Vấn đề khác'}</Text></Pressable>)}
+          <Text style={styles.fieldLabel}>Mức độ</Text>
+          {(['LOW','MEDIUM','HIGH','CRITICAL'] as const).map(v=><Pressable key={v} onPress={()=>setIssueSeverity(v)} style={[styles.choice,issueSeverity===v&&styles.choiceActive]}><Text>{issueSeverity===v?'◉':'○'}  {v==='LOW'?'Thấp':v==='MEDIUM'?'Trung bình':v==='HIGH'?'Cao':'Khẩn cấp'}</Text></Pressable>)}
+          <Field label="Mô tả chi tiết (tối thiểu 10 ký tự)" value={issueDescription} onChangeText={setIssueDescription} multiline placeholder="Mô tả vấn đề bạn đang gặp..."/>
+          <ActionButton title={busy?'Đang gửi...':'Gửi báo cáo sự cố'} onPress={()=>void submitIssue()} disabled={busy}/>
+        </ScrollView>}
+
+        {modal==='review'&&<ScrollView contentContainerStyle={styles.modalBody}>
+          <Text style={styles.screenTitle}>Bạn đánh giá chuyến đi thế nào?</Text>
+          <View style={styles.ratingRow}>{[1,2,3,4,5].map(v=><Pressable key={v} onPress={()=>setReviewRating(v)}><Text style={styles.star}>{v<=reviewRating?'★':'☆'}</Text></Pressable>)}</View>
+          <Field label="Nhận xét (không bắt buộc)" value={reviewComment} onChangeText={setReviewComment} multiline placeholder="Chia sẻ trải nghiệm của bạn..."/>
+          <ActionButton title="Gửi đánh giá" onPress={()=>void submitReview()} disabled={busy}/>
+        </ScrollView>}
+
+        {modal==='profile-edit'&&<ScrollView contentContainerStyle={styles.modalBody}>
+          <Field label="Họ và tên" value={profileName} onChangeText={setProfileName}/>
+          <Field label="Số điện thoại" value={profilePhone} onChangeText={setProfilePhone} keyboardType="phone-pad"/>
+          <ActionButton title="Lưu thay đổi" onPress={()=>void saveProfile()} disabled={busy}/>
+        </ScrollView>}
+        {modal==='password'&&<ScrollView contentContainerStyle={styles.modalBody}>
+          <Field label="Mật khẩu hiện tại" value={currentPassword} onChangeText={setCurrentPassword} secureTextEntry/>
+          <Field label="Mật khẩu mới" value={newPassword} onChangeText={setNewPassword} secureTextEntry/>
+          <ActionButton title="Cập nhật mật khẩu" onPress={()=>void changePassword()} disabled={busy||newPassword.length<6}/>
+        </ScrollView>}
+      </SafeAreaView>
+    </Modal>
+  </SafeAreaView>;
+}
+
 export default function App(){return <SafeAreaProvider><Screen/></SafeAreaProvider>;}
-const s=StyleSheet.create({root:{flex:1,backgroundColor:'#f5faf7'},center:{flex:1,justifyContent:'center'},auth:{flexGrow:1,justifyContent:'center',padding:24,gap:16},header:{paddingHorizontal:20,paddingVertical:12,backgroundColor:'#fff'},brand:{fontSize:28,fontWeight:'900',color:'#087d58'},heading:{fontSize:24,fontWeight:'800',color:'#173d30'},muted:{color:'#64776e',fontSize:14},input:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e1',borderRadius:12,padding:14,fontSize:16},button:{backgroundColor:'#087d58',borderRadius:12,padding:14,alignItems:'center'},buttonText:{color:'#fff',fontWeight:'700',fontSize:16},link:{color:'#087d58',fontWeight:'700',paddingVertical:5},error:{color:'#a82032',backgroundColor:'#fff0f0',padding:12,borderRadius:10},body:{padding:20,gap:14},hero:{backgroundColor:'#d8f2e3',borderRadius:20,padding:20,gap:12},heroTitle:{fontSize:27,fontWeight:'900',color:'#164d38'},heroText:{color:'#315d4c'},card:{backgroundColor:'#fff',borderRadius:16,padding:16,gap:8,borderWidth:1,borderColor:'#e3eee7'},title:{fontSize:17,fontWeight:'700',color:'#173d30'},nav:{flexDirection:'row',backgroundColor:'#fff',borderTopWidth:1,borderColor:'#dce9e1'},navItem:{flex:1,paddingVertical:18,alignItems:'center'},navText:{fontSize:12,color:'#64776e'},active:{color:'#087d58',fontWeight:'800'}});
+
+const styles=StyleSheet.create({
+  root:{flex:1,backgroundColor:'#f5faf7'},flex:{flex:1},center:{flex:1,justifyContent:'center',alignItems:'center'},
+  header:{paddingHorizontal:20,paddingVertical:12,backgroundColor:'#fff',flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderBottomColor:'#e6eee8'},
+  brand:{fontSize:27,fontWeight:'900',color:'#087d58',letterSpacing:-.8},bolt:{color:'#85b84b'},headerSub:{fontSize:9,fontWeight:'800',letterSpacing:1.6,color:'#80958a',marginTop:1},
+  bell:{width:42,height:42,borderRadius:21,backgroundColor:'#f1f8f3',alignItems:'center',justifyContent:'center'},bellText:{fontSize:24,color:'#087d58'},badge:{position:'absolute',right:-2,top:-2,backgroundColor:'#e64e50',color:'#fff',fontSize:10,fontWeight:'800',borderRadius:10,overflow:'hidden',paddingHorizontal:5,paddingVertical:2},
+  content:{padding:18,paddingBottom:28},gap:{gap:16},hero:{backgroundColor:'#dff4e7',borderRadius:24,padding:22,gap:14},eyebrow:{fontSize:10,fontWeight:'900',letterSpacing:1.8,color:'#16825d'},heroTitle:{fontSize:34,lineHeight:39,fontWeight:'900',color:'#153d2d',letterSpacing:-1.2},heroText:{fontSize:14,lineHeight:21,color:'#557565'},
+  quickGrid:{flexDirection:'row',gap:9},quickCard:{flex:1,backgroundColor:'#fff',padding:12,borderRadius:16,borderWidth:1,borderColor:'#e6eee8',gap:5},quickIcon:{fontSize:26,color:'#087d58'},cardTitle:{fontSize:15,fontWeight:'800',color:'#193e30'},muted:{fontSize:12,color:'#71847a',lineHeight:18},price:{fontSize:16,fontWeight:'900',color:'#087d58'},rowBetween:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},
+  titleWrap:{gap:3},screenTitle:{fontSize:23,fontWeight:'900',color:'#193e30',letterSpacing:-.5},sectionTitle:{fontSize:16,fontWeight:'900',color:'#193e30',marginTop:5},link:{fontSize:13,fontWeight:'800',color:'#087d58'},bodyText:{fontSize:14,color:'#354d42',lineHeight:21},
+  vehicleCard:{backgroundColor:'#fff',borderRadius:18,padding:12,borderWidth:1,borderColor:'#e6eee8',flexDirection:'row',alignItems:'center',gap:12},vehicleImage:{width:94,height:86,borderRadius:13,backgroundColor:'#eff5f0'},imagePlaceholder:{width:94,height:86,borderRadius:13,backgroundColor:'#e7f4eb',alignItems:'center',justifyContent:'center'},vehicleInfo:{flex:1,gap:4},status:{overflow:'hidden',borderRadius:10,backgroundColor:'#e6f5ec',color:'#087d58',fontSize:10,fontWeight:'800',paddingHorizontal:8,paddingVertical:5},
+  stationCard:{backgroundColor:'#fff',borderRadius:15,padding:15,borderWidth:1,borderColor:'#e6eee8',gap:5},distance:{fontWeight:'900',color:'#087d58',fontSize:13},panel:{backgroundColor:'#fff',borderRadius:16,padding:15,borderWidth:1,borderColor:'#e5eee8',gap:8},
+  bookingCard:{backgroundColor:'#fff',borderRadius:17,padding:15,borderWidth:1,borderColor:'#e5eee8',gap:8},filterToggle:{paddingVertical:5},filterText:{fontSize:13,color:'#087d58',fontWeight:'700'},empty:{textAlign:'center',padding:22,color:'#71847a'},
+  mapWrap:{height:300,borderRadius:18,overflow:'hidden',borderWidth:1,borderColor:'#dfeae2'},map:{flex:1},profileAvatar:{width:58,height:58,borderRadius:29,backgroundColor:'#dff4e7',textAlign:'center',textAlignVertical:'center',fontSize:28,fontWeight:'900',color:'#087d58',overflow:'hidden'},profileName:{fontSize:20,fontWeight:'900',color:'#193e30'},
+  bottomNav:{flexDirection:'row',backgroundColor:'#fff',borderTopWidth:1,borderTopColor:'#e5eee8',paddingTop:8,paddingBottom:5},navItem:{flex:1,alignItems:'center',gap:3},navIcon:{fontSize:20,color:'#8b9b92'},navLabel:{fontSize:10,color:'#8b9b92'},navActive:{color:'#087d58',fontWeight:'900'},
+  auth:{flexGrow:1,justifyContent:'center',padding:24,gap:16},authTitle:{fontSize:30,fontWeight:'900',color:'#193e30',marginTop:25},smallCenter:{fontSize:11,color:'#819187',textAlign:'center',lineHeight:17,marginTop:12},
+  fieldWrap:{gap:7},fieldLabel:{fontSize:12,fontWeight:'800',color:'#52685c'},input:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e1',borderRadius:12,paddingHorizontal:14,paddingVertical:13,fontSize:15,color:'#173d30'},multiline:{minHeight:105,textAlignVertical:'top'},
+  button:{backgroundColor:'#087d58',borderRadius:13,padding:14,alignItems:'center',justifyContent:'center',minHeight:48},buttonText:{fontSize:14,fontWeight:'900',color:'#fff'},buttonSecondary:{backgroundColor:'#e8f4ec',borderWidth:1,borderColor:'#d2e8d9'},buttonSecondaryText:{color:'#087d58'},disabled:{opacity:.5},
+  error:{color:'#a72e39',backgroundColor:'#fff0f1',padding:11,borderRadius:10,fontSize:13},notice:{backgroundColor:'#e9f7ed',padding:10},noticeText:{color:'#087d58',fontSize:12,fontWeight:'700'},errorBanner:{paddingHorizontal:12,paddingTop:8},successText:{color:'#087d58',fontWeight:'800'},
+  modalRoot:{flex:1,backgroundColor:'#f5faf7'},modalHeader:{height:56,backgroundColor:'#fff',paddingHorizontal:18,flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderColor:'#e5eee8'},modalHeading:{fontSize:15,fontWeight:'900',color:'#193e30'},modalBody:{padding:18,paddingBottom:40,gap:15},
+  detailImage:{width:'100%',height:210,borderRadius:18,backgroundColor:'#e8f0ea'},detailImagePlaceholder:{height:190,borderRadius:18,backgroundColor:'#e5f3e9',alignItems:'center',justifyContent:'center'},
+  choice:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:13,borderRadius:12},choiceActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},choiceTitle:{fontWeight:'700',color:'#254637'},
+  historyRow:{borderLeftWidth:2,borderLeftColor:'#a7d6b8',paddingLeft:12,paddingVertical:5,gap:3},noticeCard:{backgroundColor:'#fff',borderRadius:14,padding:14,gap:6,borderWidth:1,borderColor:'#e5eee8'},unreadCard:{borderColor:'#69bd8e',backgroundColor:'#f2fbf5'},ratingRow:{flexDirection:'row',justifyContent:'center',gap:12},star:{fontSize:40,color:'#e5a62a'},
+});

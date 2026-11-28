@@ -6,14 +6,23 @@
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "android:preview": "eas build --platform android --profile preview",
+    "android:production": "eas build --platform android --profile production"
   },
   "dependencies": {
     "expo": "~54.0.0",
     "react": "19.1.0",
     "react-native": "0.81.5",
     "expo-secure-store": "~15.0.7",
-    "react-native-safe-area-context": "~5.6.0"
+    "react-native-safe-area-context": "~5.6.0",
+    "@react-native-community/datetimepicker": "8.4.4",
+    "expo-constants": "~18.0.13",
+    "expo-device": "~8.0.10",
+    "expo-location": "~19.0.7",
+    "expo-notifications": "~0.32.12",
+    "react-native-maps": "1.20.1",
+    "react-native-webview": "13.15.0"
   },
   "devDependencies": {
     "@types/react": "~19.1.0",

@@ -1,14 +1,132 @@
-# VoltGo Android — bản nền tảng
+# VoltGo Mobile — Android dành cho khách hàng
 
-Dùng chung NestJS API và SQL Server với website. Không chạy migration mới.
+Ứng dụng React Native + Expo dùng chung NestJS API và SQL Server của VoltGo. Website ReactJS hiện tại tiếp tục phục vụ Admin/Staff; không tạo database riêng cho mobile.
 
-## Chạy thử
+## Chức năng đã tích hợp trong mã nguồn
+
+- Đăng ký, đăng nhập Customer; JWT được lưu bằng Expo SecureStore.
+- Trang chủ, danh sách xe/trạm và tìm kiếm xe.
+- Bản đồ trạm, xin quyền GPS, sắp xếp trạm gần nhất và mở chỉ đường.
+- Xem chi tiết xe, giá thuê và tiền cọc.
+- Tạo đơn thuê, chọn thời gian, voucher và phương thức CASH / TRANSFER / SEPAY.
+- Thanh toán SePay gộp tiền thuê + tiền cọc qua biểu mẫu POST trong WebView; xem tổng hợp giao dịch và lịch sử trạng thái.
+- Hủy đơn theo quy tắc backend.
+- Giữ/hủy lượt đổi pin cho đơn đang thuê.
+- Gửi báo cáo sự cố kèm tọa độ khi người dùng cho phép.
+- Đánh giá xe sau khi đơn hoàn thành.
+- Hồ sơ, cập nhật số điện thoại, đổi mật khẩu.
+- Trung tâm thông báo trong ứng dụng và push notification qua Expo Push Service.
+
+Việc đổi pin vật lý vẫn do nhân viên thực hiện trên website; ứng dụng khách hàng chỉ tạo/huỷ lượt giữ pin. Tiền mặt và chuyển khoản được nhân viên ghi nhận/đối soát; ứng dụng không tự giả lập xác nhận thanh toán.
+
+## Yêu cầu
+
+- Node.js 20+ và npm.
+- Android Studio + Android SDK hoặc điện thoại Android thật.
+- Backend VoltGo đang chạy và SQL Server đã được migrate.
+- Google Maps Android API key để hiển thị bản đồ Google trong bản build native (danh sách trạm và mở chỉ đường vẫn có thể dùng nếu chưa cấu hình bản đồ).
+- EAS account/project để tạo APK và bật Expo push notifications.
+
+## 1. Cài đặt
+
+Tại PowerShell:
+
 ```powershell
+cd D:\electric-motorbike-rental
+git checkout main
+git pull origin main
 cd mobile
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 npm install
+```
+
+Nếu đang làm trên nhánh phát triển chưa merge, checkout nhánh tương ứng thay vì main.
+
+## 2. Cấu hình API
+
+Tạo file local:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Sửa `.env`:
+
+- Android Emulator: `EXPO_PUBLIC_API_URL=http://10.0.2.2:3000/api`
+- Điện thoại thật: dùng IP LAN của máy chạy backend, ví dụ `http://192.168.1.10:3000/api`; điện thoại và máy tính phải cùng mạng Wi-Fi, Windows Firewall phải cho phép cổng backend.
+- Truy cập qua Internet: dùng HTTPS Cloudflare Tunnel hiện tại, ví dụ `https://ten-tunnel.trycloudflare.com/api`.
+
+Không dùng `localhost` trên điện thoại thật vì localhost lúc đó là chính điện thoại. Chỉ dùng HTTP local khi phát triển; build phát hành cần HTTPS.
+
+Khởi động backend trước khi chạy app. Đảm bảo backend CORS cho phép origin của Expo nếu có cấu hình allowlist.
+
+## 3. Google Maps
+
+Tạo Android Maps SDK key trong Google Cloud Console, bật Maps SDK for Android và giới hạn key theo package `vn.voltgo.mobile`. Thiết lập biến môi trường `GOOGLE_MAPS_ANDROID_API_KEY` trước khi chạy/build. Không commit key vào GitHub. Nếu không có key, bản đồ có thể không hiển thị tiles; danh sách trạm và nút chỉ đường vẫn hoạt động.
+
+## 4. Chạy trên Android
+
+```powershell
 npx expo start
 ```
-Android Emulator dùng http://10.0.2.2:3000/api. Điện thoại thật dùng IP LAN máy tính (cùng Wi-Fi, firewall cho phép) hoặc HTTPS Cloudflare Tunnel, thêm /api. Khởi động lại Metro sau khi đổi .env. Expo Go cần tương thích SDK 54; nếu không, dùng development build tương thích. HTTP local chỉ dùng phát triển; bản phát hành phải dùng HTTPS.
 
-Bản đầu: đăng nhập/đăng ký Customer, lưu JWT bằng SecureStore, danh sách xe/trạm, chi tiết xe, đơn thuê và đăng xuất. Chưa có tạo đơn, thanh toán, GPS, đổi pin, APK phát hành. Không dùng dữ liệu giả khi API lỗi.
+- Nhấn `a` để mở Android Emulator.
+- Hoặc quét QR bằng Expo Go tương thích SDK 54.
+- Sau khi đổi `.env`, khởi động lại Expo với cache sạch: `npx expo start -c`.
+
+Một số module native như Maps/WebView/Notifications cần development build tương thích; nếu Expo Go hiện lỗi native module, tạo development build bằng EAS.
+
+## 5. Bật push notification và chuẩn bị APK
+
+Cài EAS CLI và đăng nhập:
+
+```powershell
+npm install -g eas-cli
+eas login
+eas build:configure
+```
+
+Lệnh `eas build:configure` liên kết app với EAS project và ghi `extra.eas.projectId` vào Expo config. Sau khi có projectId, ứng dụng mới đăng ký được Expo Push Token. Backend cần có migration push-device ở nhánh đã merge và có Internet outbound tới `https://exp.host`.
+
+Tạo APK cài thử:
+
+```powershell
+eas build --platform android --profile preview
+```
+
+Tạo bản phát hành Android App Bundle:
+
+```powershell
+eas build --platform android --profile production
+```
+
+File APK/AAB được EAS cung cấp sau khi build hoàn tất; repo không chứa sẵn APK. Cần kiểm thử trên thiết bị thật trước khi phát hành.
+
+## 6. Migration backend cho push notification
+
+Bản mobile bổ sung bảng lưu token thiết bị để backend gửi thông báo. Sau khi merge phần backend, sao lưu database rồi tại thư mục backend:
+
+```powershell
+npm run migration:show
+npm run migration:run:mssql
+npm run migration:check:mssql
+```
+
+Chỉ chạy migration còn pending; không chạy seed lại. Migration mới: `AddExpoPushDevices1796169600000`.
+
+Nếu chưa chạy migration này, các chức năng khác của mobile vẫn hoạt động, nhưng đăng ký push token sẽ trả lỗi. Trung tâm thông báo trong app vẫn đọc dữ liệu từ API hiện có.
+
+## 7. Kiểm tra mã nguồn
+
+```powershell
+npm run typecheck
+npx expo export --platform android
+```
+
+CI thực hiện typecheck và Android bundle. CI không thay thế kiểm thử GPS, Maps key, SePay Sandbox/IPN, quyền thông báo và cài APK trên thiết bị Android thật.
+
+## Lưu ý
+
+- Chỉ đăng nhập tài khoản CUSTOMER; ADMIN/STAFF tiếp tục quản lý trên website.
+- Không ghi token JWT, mật khẩu, SePay secret hoặc Google Maps key vào log/repository.
+- SePay chỉ xác nhận thanh toán khi backend nhận IPN hợp lệ; việc quay lại từ cổng thanh toán không tự chứng minh đã thu tiền.
+- Ứng dụng không tự thực hiện chuyển khoản hoàn cọc.

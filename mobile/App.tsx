@@ -71,10 +71,10 @@ function ActionButton({title,onPress,disabled=false,secondary=false}:{title:stri
     <Text style={[styles.buttonText,secondary&&styles.buttonSecondaryText]}>{title}</Text>
   </Pressable>;
 }
-function Field({label,value,onChangeText,placeholder,secureTextEntry=false,multiline=false,keyboardType='default',autoCapitalize}:{
-  label:string;value:string;onChangeText:(value:string)=>void;placeholder?:string;secureTextEntry?:boolean;multiline?:boolean;keyboardType?:'default'|'email-address'|'phone-pad'|'numeric';autoCapitalize?:'none'|'sentences'|'words'|'characters';
+function Field({label,value,onChangeText,placeholder,secureTextEntry=false,multiline=false,keyboardType='default',autoCapitalize,autoCorrect}:{
+  label:string;value:string;onChangeText:(value:string)=>void;placeholder?:string;secureTextEntry?:boolean;multiline?:boolean;keyboardType?:'default'|'email-address'|'phone-pad'|'numeric';autoCapitalize?:'none'|'sentences'|'words'|'characters';autoCorrect?:boolean;
 }) {
-  return <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>{label}</Text><TextInput style={[styles.input,multiline&&styles.multiline]} value={value} onChangeText={onChangeText} placeholder={placeholder||label} secureTextEntry={secureTextEntry} multiline={multiline} keyboardType={keyboardType} autoCapitalize={autoCapitalize||(keyboardType==='email-address'?'none':'sentences')} /></View>;
+  return <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>{label}</Text><TextInput style={[styles.input,multiline&&styles.multiline]} value={value} onChangeText={onChangeText} placeholder={placeholder||label} secureTextEntry={secureTextEntry} multiline={multiline} keyboardType={keyboardType} autoCapitalize={autoCapitalize||(keyboardType==='email-address'||secureTextEntry?'none':'sentences')} autoCorrect={autoCorrect??(!secureTextEntry&&keyboardType!=='email-address'&&autoCapitalize!=='none')} /></View>;
 }
 function Panel({children}:{children:React.ReactNode}) { return <View style={styles.panel}>{children}</View>; }
 function StatusPill({status}:{status:string}) { return <Text style={styles.status}>{statusLabel[status]||status}</Text>; }
@@ -89,6 +89,7 @@ function Screen() {
   const [stations,setStations]=useState<Station[]>([]),[vehicles,setVehicles]=useState<Vehicle[]>([]),[bookings,setBookings]=useState<Booking[]>([]);
   const [search,setSearch]=useState(''),[onlyAvailable,setOnlyAvailable]=useState(true);
   const [selectedVehicle,setSelectedVehicle]=useState<Vehicle|null>(null),[selectedBooking,setSelectedBooking]=useState<Booking|null>(null);
+  const [selectedStationId,setSelectedStationId]=useState<number|null>(null),[acceptedBookingTerms,setAcceptedBookingTerms]=useState(false);
   const [vehicleReviews,setVehicleReviews]=useState<VehicleReview[]>([]),[vehicleReviewSummary,setVehicleReviewSummary]=useState<{total:number;averageRating:number|null}>({total:0,averageRating:null});
   const [bookingDetail,setBookingDetail]=useState<Booking|null>(null),[paymentSummary,setPaymentSummary]=useState<PaymentSummary|null>(null);
   const [payments,setPayments]=useState<Payment[]>([]),[history,setHistory]=useState<StatusHistory[]>([]),[issues,setIssues]=useState<BookingIssue[]>([]),[existingReview,setExistingReview]=useState<{rating:number;comment:string|null}|null>(null);
@@ -140,8 +141,13 @@ function Screen() {
         const savedPush=await session.getPushToken();
         if(saved){
           const current=await api<User>('/users/me',saved);
-          if(current.role==='CUSTOMER'&&active){setToken(saved);setUser(current);setProfileName(current.fullName||'');setProfilePhone(current.phone||'');setPushToken(savedPush||'');setPushEnabled(Boolean(savedPush));if(savedPush)void api('/notifications/devices/register',saved,{expoPushToken:savedPush,deviceName:Device.modelName||'Android'}).catch(()=>{});}
-          else await session.clear();
+          if(current.role==='CUSTOMER'&&active){
+            setToken(saved);setUser(current);setProfileName(current.fullName||'');setProfilePhone(current.phone||'');
+            setPushToken(savedPush||'');setPushEnabled(false);
+            if(savedPush)void api('/notifications/devices/register',saved,{expoPushToken:savedPush,deviceName:Device.modelName||'Android'})
+              .then(()=>{if(active)setPushEnabled(true);})
+              .catch(()=>{if(active)setPushEnabled(false);});
+          }else await session.clear();
         }
       }catch(e){await session.clear();if(active&&e instanceof ApiError&&e.status!==401)setError(errorText(e));}
       finally{if(active)setReady(true);}
@@ -214,6 +220,20 @@ function Screen() {
     ...station,
     distance:location?distanceKm(location.latitude,location.longitude,Number(station.latitude),Number(station.longitude)):null,
   })).sort((a,b)=>(a.distance??999999)-(b.distance??999999)),[stations,location]);
+  const availableBookingStations=useMemo(()=>{
+    const byStation=new Map<number,{id:number;name:string;count:number}>();
+    vehicles.forEach(vehicle=>{
+      const station=vehicle.station;
+      if(vehicle.status!=='ACTIVE'||!station||station.isActive===false)return;
+      const current=byStation.get(station.id);
+      if(current)current.count+=1;
+      else byStation.set(station.id,{id:station.id,name:station.name,count:1});
+    });
+    return Array.from(byStation.values()).sort((a,b)=>a.name.localeCompare(b.name));
+  },[vehicles]);
+  const availableBookingVehicles=useMemo(()=>vehicles.filter(vehicle=>
+    vehicle.status==='ACTIVE'&&vehicle.station?.isActive!==false&&vehicle.station?.id===selectedStationId
+  ),[vehicles,selectedStationId]);
   const focusMap=useCallback(()=>{
     const point=location
       ? {latitude:location.latitude,longitude:location.longitude}
@@ -225,9 +245,11 @@ function Screen() {
   useEffect(()=>{if(tab==='map')focusMap();},[tab,focusMap]);
 
   const rentalEstimate=useMemo(()=>{
-    const days=Math.max(1,Math.ceil((returnAt.getTime()-pickupAt.getTime())/86400000));
+    const days=Math.max(0,Math.ceil((returnAt.getTime()-pickupAt.getTime())/86400000));
     return days*Number(selectedVehicle?.dailyRate||0);
   },[pickupAt,returnAt,selectedVehicle]);
+  const validBookingPeriod=pickupAt.getTime()>Date.now()&&returnAt.getTime()>pickupAt.getTime();
+  const discountedRentalEstimate=voucherPreview?Number(voucherPreview.finalRentalAmount):rentalEstimate;
 
   async function persistApiBaseUrl():Promise<string|null>{
     setApiConfigBusy(true);
@@ -257,7 +279,12 @@ function Screen() {
       const current=await api<User>('/users/me',result.accessToken);
       if(current.role!=='CUSTOMER')throw new Error('Ứng dụng dành cho khách hàng. Admin và Staff tiếp tục sử dụng website VoltGo.');
       await session.save(result.accessToken);setToken(result.accessToken);setUser(current);
-      const savedPush=await session.getPushToken();if(savedPush){await api('/notifications/devices/register',result.accessToken,{expoPushToken:savedPush,deviceName:Device.modelName||'Android'}).catch(()=>{});setPushToken(savedPush);setPushEnabled(true);}
+      const savedPush=await session.getPushToken();
+      if(savedPush){
+        setPushToken(savedPush);
+        try{await api('/notifications/devices/register',result.accessToken,{expoPushToken:savedPush,deviceName:Device.modelName||'Android'});setPushEnabled(true);}
+        catch{setPushEnabled(false);}
+      }else{setPushToken('');setPushEnabled(false);}
       setProfileName(current.fullName||'');setProfilePhone(current.phone||'');setPassword('');
     }catch(e){setError(errorText(e));}
     finally{setBusy(false);}
@@ -272,22 +299,29 @@ function Screen() {
 
   async function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');setVehicleReviews([]);setVehicleReviewSummary({total:0,averageRating:null});try{const result=await api<{items:VehicleReview[];total:number;averageRating:number|null}>('/vehicles/'+vehicle.id+'/reviews');setVehicleReviews(list(result.items));setVehicleReviewSummary({total:result.total,averageRating:result.averageRating});}catch{}}
   function startBooking(vehicle:Vehicle){
-    setSelectedVehicle(vehicle);setPickupAt(new Date(Date.now()+24*60*60*1000));setReturnAt(new Date(Date.now()+48*60*60*1000));
+    setSelectedVehicle(vehicle);setSelectedStationId(vehicle.station?.id??null);setAcceptedBookingTerms(false);
+    setPickupAt(new Date(Date.now()+24*60*60*1000));setReturnAt(new Date(Date.now()+48*60*60*1000));
     setPaymentMethod('CASH');setVoucherCode('');setVoucherPreview(null);setModal('booking');
   }
   async function previewVoucher(){
     if(!voucherCode.trim()||!selectedVehicle){setError('Nhập mã ưu đãi trước.');return;}
-    setBusy(true);setError('');
+    if(!validBookingPeriod){setError('Hãy chọn thời gian nhận trong tương lai và thời gian trả sau thời gian nhận.');return;}
+    setBusy(true);setError('');setVoucherPreview(null);
     try{
       const data=await api<{finalRentalAmount:string;discountAmount:string}>('/vouchers/preview',token,{code:voucherCode.trim(),rentalAmount:rentalEstimate});
-      setVoucherPreview(data);setNotice('Mã ưu đãi hợp lệ.');
+      setVoucherPreview(data);setAcceptedBookingTerms(false);setNotice('Mã ưu đãi hợp lệ.');
     }catch(e){setVoucherPreview(null);setError(errorText(e));}
     finally{setBusy(false);}
   }
 
   async function createBooking(){
     if(!selectedVehicle)return;
-    if(returnAt<=pickupAt||pickupAt<=new Date()){setError('Thời gian nhận và trả xe không hợp lệ.');return;}
+    if(!validBookingPeriod){setError('Thời gian nhận và trả xe không hợp lệ.');return;}
+    if(!selectedStationId||selectedVehicle.station?.id!==selectedStationId||!availableBookingVehicles.some(vehicle=>vehicle.id===selectedVehicle.id)){
+      setError('Vui lòng chọn trạm đang có xe sẵn sàng và chọn xe tại trạm đó.');return;
+    }
+    if(voucherCode.trim()&&!voucherPreview){setError('Voucher chưa được kiểm tra cho mức tiền thuê hiện tại. Vui lòng áp dụng lại hoặc xóa mã.');return;}
+    if(!acceptedBookingTerms){setError('Vui lòng xác nhận đã kiểm tra xe, trạm nhận, thời gian và chi phí dự kiến.');return;}
     setBusy(true);setError('');
     try{
       const created=await api<Booking>('/bookings',token,{
@@ -408,6 +442,7 @@ function Screen() {
   }
   async function changePassword(){
     setBusy(true);setError('');
+    if(!currentPassword||newPassword.length<8){setError('Mật khẩu mới cần ít nhất 8 ký tự và phải nhập mật khẩu hiện tại.');return;}
     try{await api('/users/me/password',token,{currentPassword,newPassword},'PATCH');setCurrentPassword('');setNewPassword('');setModal(null);setNotice('Đã đổi mật khẩu.');}
     catch(e){setError(errorText(e));}
     finally{setBusy(false);}
@@ -548,7 +583,23 @@ function Screen() {
 
         {modal==='booking'&&selectedVehicle&&<ScrollView contentContainerStyle={styles.modalBody}>
           <Text style={styles.cardTitle}>{selectedVehicle.model?.brand} {selectedVehicle.model?.name}</Text>
-          <Text style={styles.muted}>Trạm nhận: {selectedVehicle.station?.name}</Text>
+          <Text style={styles.sectionTitle}>Chọn trạm nhận xe</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stationChoices}>
+            {availableBookingStations.map(station=><Pressable key={station.id} style={[styles.stationChoice,selectedStationId===station.id&&styles.stationChoiceActive]} onPress={()=>{
+              const first=vehicles.find(vehicle=>vehicle.status==='ACTIVE'&&vehicle.station?.isActive!==false&&vehicle.station?.id===station.id);
+              if(first){setSelectedStationId(station.id);setSelectedVehicle(first);setVoucherPreview(null);setAcceptedBookingTerms(false);}
+            }}>
+              <Text style={styles.stationChoiceText}>{station.name}</Text><Text style={styles.stationChoiceMeta}>{station.count} xe sẵn sàng</Text>
+            </Pressable>)}
+          </ScrollView>
+          <Text style={styles.fieldLabel}>Chọn xe tại trạm đã chọn</Text>
+          {availableBookingVehicles.map(vehicle=><Pressable key={vehicle.id} style={[styles.vehicleOption,selectedVehicle.id===vehicle.id&&styles.vehicleOptionActive]} onPress={()=>{
+            setSelectedVehicle(vehicle);setVoucherPreview(null);setAcceptedBookingTerms(false);
+          }}>
+            <Text style={styles.choiceTitle}>{vehicle.model?.brand} {vehicle.model?.name}</Text>
+            <Text style={styles.muted}>{vehicle.code} · {money(vehicle.dailyRate)}/ngày · Cọc {money(vehicle.depositAmount)}</Text>
+          </Pressable>)}
+          {!availableBookingVehicles.length&&<Text style={styles.empty}>Trạm này hiện chưa có xe sẵn sàng.</Text>}
           <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>Thời gian nhận xe</Text><ActionButton secondary title={dateText(pickupAt.toISOString())} onPress={()=>{setDatePicker('pickup');setDatePickerStage('date');setDateDraft(pickupAt);}}/></View>
           <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>Thời gian trả xe</Text><ActionButton secondary title={dateText(returnAt.toISOString())} onPress={()=>{setDatePicker('return');setDatePickerStage('date');setDateDraft(returnAt);}}/></View>
           {datePicker&&<DateTimePicker
@@ -565,20 +616,37 @@ function Screen() {
                 }
                 const selected=new Date(Platform.OS==='android'?dateDraft:date);
                 if(Platform.OS==='android')selected.setHours(date.getHours(),date.getMinutes(),0,0);
-                if(datePicker==='pickup')setPickupAt(selected);else setReturnAt(selected);
+                if(datePicker==='pickup'){
+                  setPickupAt(selected);
+                  if(returnAt<=selected)setReturnAt(new Date(selected.getTime()+24*60*60*1000));
+                }else setReturnAt(selected);
+                setVoucherPreview(null);setAcceptedBookingTerms(false);
               }
               setDatePicker(null);
               setDatePickerStage('date');
             }}
           />}
-          <Panel><Text style={styles.cardTitle}>Chi phí dự kiến</Text><Text>Tiền thuê: {money(rentalEstimate)}</Text><Text>Tiền cọc: {money(selectedVehicle.depositAmount)}</Text><Text style={styles.price}>Tổng dự kiến: {money(rentalEstimate+Number(selectedVehicle.depositAmount))}</Text></Panel>
-          <Field label="Mã voucher (không bắt buộc)" value={voucherCode} onChangeText={v=>{setVoucherCode(v);setVoucherPreview(null);}} placeholder="Nhập mã ưu đãi"/>
-          <ActionButton title="Kiểm tra voucher" secondary onPress={()=>void previewVoucher()} disabled={busy}/>
+          <Panel>
+            <Text style={styles.cardTitle}>Chi phí dự kiến</Text>
+            <Text>Tiền thuê trước giảm: {money(rentalEstimate)}</Text>
+            {voucherPreview&&<Text>Voucher {voucherCode.trim().toUpperCase()}: −{money(voucherPreview.discountAmount)}</Text>}
+            <Text>Tiền thuê sau giảm: {money(discountedRentalEstimate)}</Text>
+            <Text>Tiền cọc (hoàn lại theo điều kiện thuê): {money(selectedVehicle.depositAmount)}</Text>
+            <Text style={styles.price}>Tổng dự kiến cần chuẩn bị: {money(discountedRentalEstimate+Number(selectedVehicle.depositAmount))}</Text>
+            <Text style={styles.muted}>Tổng gồm tiền thuê và tiền cọc, chưa phải khoản đã thu. Tiền cọc được đối soát khi trả xe; phụ phí (nếu có) được thông báo riêng.</Text>
+          </Panel>
+          <Field label="Mã voucher (không bắt buộc)" value={voucherCode} onChangeText={v=>{setVoucherCode(v);setVoucherPreview(null);setAcceptedBookingTerms(false);}} placeholder="Nhập mã ưu đãi"/>
+          <ActionButton title="Kiểm tra voucher" secondary onPress={()=>void previewVoucher()} disabled={busy||!validBookingPeriod}/>
+          {voucherCode.trim()&&!voucherPreview&&<Text style={styles.muted}>Hãy kiểm tra lại voucher sau khi nhập mã hoặc thay đổi thời gian thuê.</Text>}
           {voucherPreview&&<Text style={styles.successText}>Giảm {money(voucherPreview.discountAmount)} · Còn {money(voucherPreview.finalRentalAmount)}</Text>}
           <Text style={styles.fieldLabel}>Phương thức thanh toán</Text>
           {(['CASH','TRANSFER','SEPAY'] as const).map(method=><Pressable key={method} onPress={()=>setPaymentMethod(method)} style={[styles.choice,paymentMethod===method&&styles.choiceActive]}><Text style={styles.choiceTitle}>{paymentMethod===method?'◉':'○'}  {method==='CASH'?'Tiền mặt tại trạm':method==='TRANSFER'?'Chuyển khoản ngân hàng':'SePay · Thanh toán trực tuyến'}</Text></Pressable>)}
           <Text style={styles.muted}>Tiền thuê và tiền cọc được thanh toán trong cùng một lượt nếu chọn SePay. Với tiền mặt/chuyển khoản, nhân viên xác nhận khi đối soát.</Text>
-          <ActionButton title={busy?'Đang tạo đơn...':'Xác nhận đặt xe'} onPress={()=>void createBooking()} disabled={busy}/>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{checked:acceptedBookingTerms}} style={styles.termsRow} onPress={()=>setAcceptedBookingTerms(value=>!value)}>
+            <Text style={[styles.termsCheck,acceptedBookingTerms&&styles.termsCheckActive]}>{acceptedBookingTerms?'✓':''}</Text>
+            <Text style={styles.termsText}>Tôi đã kiểm tra thông tin xe, trạm nhận, thời gian và bảng kê chi phí dự kiến trước khi gửi yêu cầu đặt xe.</Text>
+          </Pressable>
+          <ActionButton title={busy?'Đang tạo đơn...':'Xác nhận đặt xe'} onPress={()=>void createBooking()} disabled={busy||!validBookingPeriod||!acceptedBookingTerms||!availableBookingVehicles.length||(Boolean(voucherCode.trim())&&!Boolean(voucherPreview))}/>
         </ScrollView>}
 
         {modal==='booking-detail'&&<ScrollView contentContainerStyle={styles.modalBody}>
@@ -651,8 +719,8 @@ function Screen() {
         </ScrollView>}
         {modal==='password'&&<ScrollView contentContainerStyle={styles.modalBody}>
           <Field label="Mật khẩu hiện tại" value={currentPassword} onChangeText={setCurrentPassword} secureTextEntry/>
-          <Field label="Mật khẩu mới" value={newPassword} onChangeText={setNewPassword} secureTextEntry/>
-          <ActionButton title="Cập nhật mật khẩu" onPress={()=>void changePassword()} disabled={busy||newPassword.length<6}/>
+          <Field label="Mật khẩu mới" value={newPassword} onChangeText={setNewPassword} secureTextEntry placeholder="Tối thiểu 8 ký tự"/>
+          <ActionButton title="Cập nhật mật khẩu" onPress={()=>void changePassword()} disabled={busy||!currentPassword||newPassword.length<8}/>
         </ScrollView>}
       </SafeAreaView>
     </Modal>
@@ -681,5 +749,8 @@ const styles=StyleSheet.create({
   modalRoot:{flex:1,backgroundColor:'#f5faf7'},modalHeader:{height:56,backgroundColor:'#fff',paddingHorizontal:18,flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderColor:'#e5eee8'},modalHeading:{fontSize:15,fontWeight:'900',color:'#193e30'},modalBody:{padding:18,paddingBottom:40,gap:15},
   detailImage:{width:'100%',height:210,borderRadius:18,backgroundColor:'#e8f0ea'},detailImagePlaceholder:{height:190,borderRadius:18,backgroundColor:'#e5f3e9',alignItems:'center',justifyContent:'center'},
   choice:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:13,borderRadius:12},choiceActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},choiceTitle:{fontWeight:'700',color:'#254637'},
+  stationChoices:{flexDirection:'row',gap:8,paddingVertical:2},stationChoice:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:12,borderRadius:12,gap:4},stationChoiceActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},stationChoiceText:{fontWeight:'800',fontSize:12,color:'#254637'},stationChoiceMeta:{fontSize:10,color:'#71847a'},
+  vehicleOption:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:12,borderRadius:12,gap:4},vehicleOptionActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},
+  termsRow:{flexDirection:'row',alignItems:'flex-start',gap:10,padding:12,borderRadius:12,borderWidth:1,borderColor:'#dce9e1',backgroundColor:'#fff'},termsCheck:{width:22,height:22,borderRadius:6,borderWidth:1,borderColor:'#b7c9bd',textAlign:'center',textAlignVertical:'center',color:'#fff',fontWeight:'900',overflow:'hidden'},termsCheckActive:{backgroundColor:'#087d58',borderColor:'#087d58'},termsText:{flex:1,fontSize:12,lineHeight:18,color:'#52685c'},
   historyRow:{borderLeftWidth:2,borderLeftColor:'#a7d6b8',paddingLeft:12,paddingVertical:5,gap:3},noticeCard:{backgroundColor:'#fff',borderRadius:14,padding:14,gap:6,borderWidth:1,borderColor:'#e5eee8'},unreadCard:{borderColor:'#69bd8e',backgroundColor:'#f2fbf5'},ratingRow:{flexDirection:'row',justifyContent:'center',gap:12},star:{fontSize:40,color:'#e5a62a'},
 });

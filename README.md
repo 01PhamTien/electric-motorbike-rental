@@ -14,6 +14,16 @@ VoltGo là đồ án xây dựng nền tảng cho thuê xe máy điện với ba
 
 Các chức năng thanh toán gồm ghi nhận tiền thuê, tiền cọc, phụ phí và hoàn cọc. Tích hợp **SePay** có môi trường Sandbox và Production được cấu hình riêng. **Hoàn cọc hiện là thao tác ghi nhận sau khi nhân viên đã chi trả thực tế, không tự động chuyển khoản ngân hàng.**
 
+## VoltGo Mobile (Android)
+
+Thư mục `mobile/` chứa ứng dụng Android dành cho khách hàng, phát triển bằng React Native + Expo + TypeScript. Ứng dụng dùng chung NestJS API và SQL Server; website ReactJS tiếp tục phục vụ Admin/Staff.
+
+Các luồng mobile gồm đăng nhập/đăng ký, tìm xe và trạm, GPS/bản đồ, đặt xe, voucher, thanh toán SePay gộp tiền thuê + cọc, lịch sử đơn, giữ lượt đổi pin, báo cáo sự cố, đánh giá, hồ sơ và thông báo. Đổi pin thực tế và đối soát tiền mặt/chuyển khoản vẫn do nhân viên xử lý trên website.
+
+Hướng dẫn cài đặt, cấu hình API/Google Maps, chạy Android, EAS APK và push notification: [mobile/README.md](mobile/README.md).
+
+**Lưu ý:** Mobile cần migration `AddExpoPushDevices1796169600000` sau khi backend PR được merge; cần EAS project ID để bật Expo Push và Google Maps Android API key để hiển thị bản đồ Google trong bản native. CI bundle không thay thế kiểm thử thiết bị thật.
+
 ## Yêu cầu môi trường
 
 - Node.js **20+**, npm.

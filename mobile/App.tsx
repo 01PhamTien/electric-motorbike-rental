@@ -71,8 +71,8 @@ function ActionButton({title,onPress,disabled=false,secondary=false}:{title:stri
     <Text style={[styles.buttonText,secondary&&styles.buttonSecondaryText]}>{title}</Text>
   </Pressable>;
 }
-function Field({label,value,onChangeText,placeholder,secureTextEntry=false,multiline=false,keyboardType='default'}:{
-  label:string;value:string;onChangeText:(value:string)=>void;placeholder?:string;secureTextEntry?:boolean;multiline?:boolean;keyboardType?:'default'|'email-address'|'phone-pad'|'numeric';
+function Field({label,value,onChangeText,placeholder,secureTextEntry=false,multiline=false,keyboardType='default',autoCapitalize}:{
+  label:string;value:string;onChangeText:(value:string)=>void;placeholder?:string;secureTextEntry?:boolean;multiline?:boolean;keyboardType?:'default'|'email-address'|'phone-pad'|'numeric';autoCapitalize?:'none'|'sentences'|'words'|'characters';
 }) {
   return <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>{label}</Text><TextInput style={[styles.input,multiline&&styles.multiline]} value={value} onChangeText={onChangeText} placeholder={placeholder||label} secureTextEntry={secureTextEntry} multiline={multiline} keyboardType={keyboardType} autoCapitalize={autoCapitalize||(keyboardType==='email-address'?'none':'sentences')} /></View>;
 }

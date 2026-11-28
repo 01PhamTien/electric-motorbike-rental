@@ -8,7 +8,7 @@
 - Trang chủ, danh sách xe/trạm và tìm kiếm xe.
 - Bản đồ trạm, xin quyền GPS, sắp xếp trạm gần nhất và mở chỉ đường.
 - Xem chi tiết xe, giá thuê và tiền cọc.
-- Tạo đơn thuê, chọn thời gian, voucher và phương thức CASH / TRANSFER / SEPAY.
+- Tạo đơn thuê, chọn trạm nhận và xe tại trạm, chọn thời gian, voucher và phương thức CASH / TRANSFER / SEPAY.
 - Thanh toán SePay gộp tiền thuê + tiền cọc qua biểu mẫu POST trong WebView; xem tổng hợp giao dịch và lịch sử trạng thái.
 - Hủy đơn theo quy tắc backend.
 - Giữ/hủy lượt đổi pin cho đơn đang thuê.
@@ -86,7 +86,7 @@ eas login
 eas build:configure
 ```
 
-Lệnh `eas build:configure` liên kết app với EAS project và ghi `extra.eas.projectId` vào Expo config. Sau khi có projectId, ứng dụng mới đăng ký được Expo Push Token. Để Android thực sự nhận push qua Expo, cần cấu hình Firebase Cloud Messaging (FCM v1) cho project và tải Google Service Account key lên EAS bằng `eas credentials` theo hướng dẫn Expo. Backend cần có migration push-device ở nhánh đã merge và có Internet outbound tới `https://exp.host`.
+Lệnh `eas build:configure` liên kết app với EAS project và ghi `extra.eas.projectId` vào Expo config. Sau khi có projectId, ứng dụng mới đăng ký được Expo Push Token. Để Android thực sự nhận push qua Expo, cần cấu hình Firebase Cloud Messaging (FCM v1) cho project và tải Google Service Account key lên EAS bằng `eas credentials` theo hướng dẫn Expo. Backend cần chạy migration push-device trên database và có Internet outbound tới `https://exp.host`. Migration đã có trong nhánh `main`.
 
 Tạo APK cài thử:
 
@@ -104,7 +104,7 @@ File APK/AAB được EAS cung cấp sau khi build hoàn tất; repo không ch�
 
 ## 6. Migration backend cho push notification
 
-Bản mobile bổ sung bảng lưu token thiết bị để backend gửi thông báo. Sau khi merge phần backend, sao lưu database rồi tại thư mục backend:
+Backend đã có migration tạo bảng lưu token thiết bị. Migration `AddExpoPushDevices1796169600000` đã nằm trong nhánh `main`. Trên database local, sao lưu database rồi tại thư mục backend:
 
 ```powershell
 npm run migration:show

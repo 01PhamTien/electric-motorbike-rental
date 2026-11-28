@@ -47,7 +47,7 @@ type BookingIssue = {id:number;issueType:string;severity:string;status:string;de
 type VehicleReview = {id:number;rating:number;comment:string|null;createdAt:string};
 type Checkout = {action:string;method:string;fields:Record<string,string>};
 type Tab = 'home'|'map'|'vehicles'|'bookings'|'profile';
-type ModalName = 'vehicle'|'booking'|'booking-detail'|'checkout'|'swap'|'notifications'|'issue'|'review'|'profile-edit'|'password'|null;
+type ModalName = 'vehicle'|'booking'|'booking-detail'|'checkout'|'swap'|'notifications'|'issue'|'review'|'profile-edit'|'password'|'server'|null;
 
 const statusLabel:Record<string,string> = {
   ACTIVE:'Sẵn sàng',RENTING:'Đang thuê',PENDING:'Chờ xác nhận',CONFIRMED:'Đã xác nhận',
@@ -84,6 +84,7 @@ function Screen() {
   const [ready,setReady]=useState(false),[token,setToken]=useState(''),[user,setUser]=useState<User|null>(null);
   const [isRegister,setIsRegister]=useState(false),[authName,setAuthName]=useState(''),[authPhone,setAuthPhone]=useState('');
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const [apiBaseUrl,setApiBaseUrl]=useState(process.env.EXPO_PUBLIC_API_URL||'http://10.0.2.2:3000/api'),[apiConfigBusy,setApiConfigBusy]=useState(false);
   const [tab,setTab]=useState<Tab>('home'),[modal,setModal]=useState<ModalName>(null),[refreshKey,setRefreshKey]=useState(0);
   const [stations,setStations]=useState<Station[]>([]),[vehicles,setVehicles]=useState<Vehicle[]>([]),[bookings,setBookings]=useState<Booking[]>([]);
   const [search,setSearch]=useState(''),[onlyAvailable,setOnlyAvailable]=useState(true);
@@ -133,6 +134,8 @@ function Screen() {
     let active=true;
     void(async()=>{
       try{
+        const configuredBase=await session.getApiBaseUrl();
+        if(active)setApiBaseUrl(configuredBase);
         const saved=await session.get();
         const savedPush=await session.getPushToken();
         if(saved){
@@ -226,11 +229,28 @@ function Screen() {
     return days*Number(selectedVehicle?.dailyRate||0);
   },[pickupAt,returnAt,selectedVehicle]);
 
+  async function persistApiBaseUrl():Promise<string|null>{
+    setApiConfigBusy(true);
+    try{
+      const normalized=await session.saveApiBaseUrl(apiBaseUrl);
+      setApiBaseUrl(normalized);
+      return normalized;
+    }catch(e){setError(errorText(e));return null;}
+    finally{setApiConfigBusy(false);}
+  }
+
+  async function saveApiConfiguration(){
+    const saved=await persistApiBaseUrl();
+    if(saved){setModal(null);setNotice('Đã lưu địa chỉ máy chủ API. Nếu vừa đổi backend, hãy đăng nhập lại.');}
+  }
+
   async function authenticate(){
     setError('');setNotice('');
     if(!email.trim()||password.length<6||(isRegister&&!authName.trim())){setError('Vui lòng nhập đủ thông tin. Mật khẩu tối thiểu 6 ký tự.');return;}
     setBusy(true);
     try{
+      const configured=await persistApiBaseUrl();
+      if(!configured)return;
       const result=await api<{accessToken:string}>('/auth/'+(isRegister?'register':'login'),undefined,{
         email:email.trim(),password,...(isRegister?{fullName:authName.trim(),phone:authPhone.trim()||undefined}:{}),
       });
@@ -420,6 +440,9 @@ function Screen() {
     <Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text>
     <Text style={styles.authTitle}>{isRegister?'Tạo tài khoản':'Chào mừng trở lại'}</Text>
     <Text style={styles.muted}>Di chuyển xanh, khám phá tự do.</Text>
+    <Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api"/>
+    <ActionButton title={apiConfigBusy?'Đang lưu...':'Lưu địa chỉ máy chủ'} secondary onPress={()=>void saveApiConfiguration()} disabled={apiConfigBusy}/>
+    <Text style={styles.smallCenter}>Máy ảo Android mặc định dùng 10.0.2.2. Điện thoại thật cần IP LAN của máy chủ hoặc địa chỉ HTTPS công khai.</Text>
     {isRegister&&<Field label="Họ và tên" value={authName} onChangeText={setAuthName} placeholder="Nguyễn Văn A"/>}
     <Field label="Email" value={email} onChangeText={setEmail} placeholder="ban@example.com" keyboardType="email-address"/>
     {isRegister&&<Field label="Số điện thoại" value={authPhone} onChangeText={setAuthPhone} placeholder="09..." keyboardType="phone-pad"/>}
@@ -497,6 +520,7 @@ function Screen() {
         <Panel><Text style={styles.profileAvatar}>{(user.fullName||'V').slice(0,1).toUpperCase()}</Text><Text style={styles.profileName}>{user.fullName}</Text><Text style={styles.muted}>{user.email}</Text><Text style={styles.muted}>{user.phone||'Chưa cập nhật số điện thoại'}</Text></Panel>
         <ActionButton title="Chỉnh sửa hồ sơ" secondary onPress={()=>setModal('profile-edit')}/>
         <ActionButton title="Đổi mật khẩu" secondary onPress={()=>setModal('password')}/>
+        <ActionButton title="Cấu hình máy chủ API" secondary onPress={()=>setModal('server')}/>
         <ActionButton title="Thông báo của tôi" secondary onPress={()=>void openNotifications()}/>
         <ActionButton title={pushEnabled?'Đã bật thông báo đẩy':'Bật thông báo đẩy trên điện thoại'} secondary onPress={()=>void enablePush()} disabled={pushEnabled||busy}/>
         <ActionButton title="Giữ pin / Đổi pin" secondary onPress={()=>void openSwap()}/>
@@ -509,7 +533,7 @@ function Screen() {
     <Modal visible={modal!==null} animationType="slide" onRequestClose={()=>{setModal(null);setCheckout(null);}}>
       <SafeAreaView style={styles.modalRoot}>
         <View style={styles.modalHeader}><Pressable onPress={()=>{setModal(null);setCheckout(null);}}><Text style={styles.link}>← Đóng</Text></Pressable><Text style={styles.modalHeading}>
-          {modal==='vehicle'?'Chi tiết xe':modal==='booking'?'Đặt thuê xe':modal==='booking-detail'?'Chi tiết đơn thuê':modal==='checkout'?'Thanh toán SePay':modal==='swap'?'Đổi pin':modal==='notifications'?'Thông báo':modal==='issue'?'Báo cáo sự cố':modal==='review'?'Đánh giá xe':modal==='profile-edit'?'Chỉnh sửa hồ sơ':'Đổi mật khẩu'}
+          {modal==='vehicle'?'Chi tiết xe':modal==='booking'?'Đặt thuê xe':modal==='booking-detail'?'Chi tiết đơn thuê':modal==='checkout'?'Thanh toán SePay':modal==='swap'?'Đổi pin':modal==='notifications'?'Thông báo':modal==='issue'?'Báo cáo sự cố':modal==='review'?'Đánh giá xe':modal==='profile-edit'?'Chỉnh sửa hồ sơ':modal==='password'?'Đổi mật khẩu':'Cấu hình máy chủ'}
         </Text><View style={{width:42}}/></View>
         {!!error&&<Text style={styles.error}>{error}</Text>}
         {modal==='vehicle'&&selectedVehicle&&<ScrollView contentContainerStyle={styles.modalBody}>
@@ -614,6 +638,11 @@ function Screen() {
           <ActionButton title="Gửi đánh giá" onPress={()=>void submitReview()} disabled={busy}/>
         </ScrollView>}
 
+        {modal==='server'&&<ScrollView contentContainerStyle={styles.modalBody}>
+          <Text style={styles.muted}>Địa chỉ phải trỏ tới API backend và kết thúc bằng /api. Máy chủ công khai phải dùng HTTPS. Sau khi đổi backend, hãy đăng nhập lại để cấp phiên mới.</Text>
+          <Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api"/>
+          <ActionButton title={apiConfigBusy?'Đang lưu...':'Lưu cấu hình máy chủ'} onPress={()=>void saveApiConfiguration()} disabled={apiConfigBusy}/>
+        </ScrollView>}
         {modal==='profile-edit'&&<ScrollView contentContainerStyle={styles.modalBody}>
           <Field label="Họ và tên" value={profileName} onChangeText={setProfileName}/>
           <Field label="Số điện thoại" value={profilePhone} onChangeText={setProfilePhone} keyboardType="phone-pad"/>

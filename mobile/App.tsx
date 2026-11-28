@@ -126,9 +126,10 @@ function Screen() {
     void(async()=>{
       try{
         const saved=await session.get();
+        const savedPush=await session.getPushToken();
         if(saved){
           const current=await api<User>('/users/me',saved);
-          if(current.role==='CUSTOMER'&&active){setToken(saved);setUser(current);setProfileName(current.fullName||'');setProfilePhone(current.phone||'');}
+          if(current.role==='CUSTOMER'&&active){setToken(saved);setUser(current);setProfileName(current.fullName||'');setProfilePhone(current.phone||'');setPushToken(savedPush||'');setPushEnabled(Boolean(savedPush));}
           else await session.clear();
         }
       }catch(e){await session.clear();if(active&&e instanceof ApiError&&e.status!==401)setError(errorText(e));}
@@ -224,8 +225,9 @@ function Screen() {
   }
 
   async function logout(){
-    if(token&&pushToken)await api('/notifications/devices/unregister',token,{expoPushToken:pushToken}).catch(()=>{});
-    await session.clear();setToken('');setUser(null);setPushToken('');setPushEnabled(false);setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
+    const registeredPush=pushToken||await session.getPushToken();
+    if(token&&registeredPush)await api('/notifications/devices/unregister',token,{expoPushToken:registeredPush}).catch(()=>{});
+    await session.clear();await session.clearPushToken();setToken('');setUser(null);setPushToken('');setPushEnabled(false);setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
   }
 
   function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');}
@@ -381,7 +383,7 @@ function Screen() {
       if(!projectId)throw new Error('Cần cấu hình EAS projectId trước khi đăng ký thông báo đẩy. Xem mobile/README.md.');
       const push=await Notifications.getExpoPushTokenAsync({projectId});
       await api('/notifications/devices/register',token,{expoPushToken:push.data,deviceName:Device.modelName||'Android'});
-      setPushToken(push.data);setPushEnabled(true);setNotice('Đã bật thông báo đẩy cho VoltGo.');
+      await session.savePushToken(push.data);setPushToken(push.data);setPushEnabled(true);setNotice('Đã bật thông báo đẩy cho VoltGo.');
     }catch(e){setError(errorText(e));}
     finally{setBusy(false);}
   }

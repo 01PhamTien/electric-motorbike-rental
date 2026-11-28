@@ -2,19 +2,19 @@ import * as SecureStore from 'expo-secure-store';
 const KEY = 'voltgo.accessToken';
 const PUSH_KEY = 'voltgo.expoPushToken';
 const API_BASE_KEY = 'voltgo.apiBaseUrl';
-const DEFAULT_BASE = (process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000/api').replace(/\\/+$/, '');
+const DEFAULT_BASE = (process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000/api').replace(/\/+$/, '');
 let activeBase: string | null = null;
 
 export function normalizeApiBaseUrl(value: string): string {
-  const candidate = value.trim().replace(/\\/+$/, '');
-  const match = /^(https?):\\/\\/([^/?#]+)(?:\\/([^?#]*))?$/i.exec(candidate);
+  const candidate = value.trim().replace(/\/+$/, '');
+  const match = /^(https?):\/\/([^/?#]+)(?:\/([^?#]*))?$/i.exec(candidate);
   if (!match) throw new Error('Địa chỉ API cần có dạng https://ten-mien/api hoặc http://192.168.x.x:3000/api.');
   const protocol = match[1].toLowerCase();
   const authority = match[2];
   const hostname = authority.startsWith('[') ? authority.slice(1, authority.indexOf(']')) : authority.split(':')[0].toLowerCase();
   const localHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '10.0.2.2' ||
     hostname === '::1' || hostname.endsWith('.local') || hostname.startsWith('10.') ||
-    hostname.startsWith('192.168.') || /^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(hostname);
+    hostname.startsWith('192.168.') || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(hostname);
   if (protocol === 'http' && !localHost) throw new Error('Máy chủ ngoài mạng nội bộ phải dùng HTTPS để bảo vệ phiên đăng nhập.');
   return candidate;
 }

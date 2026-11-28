@@ -129,7 +129,7 @@ function Screen() {
         const savedPush=await session.getPushToken();
         if(saved){
           const current=await api<User>('/users/me',saved);
-          if(current.role==='CUSTOMER'&&active){setToken(saved);setUser(current);setProfileName(current.fullName||'');setProfilePhone(current.phone||'');setPushToken(savedPush||'');setPushEnabled(Boolean(savedPush));}
+          if(current.role==='CUSTOMER'&&active){setToken(saved);setUser(current);setProfileName(current.fullName||'');setProfilePhone(current.phone||'');setPushToken(savedPush||'');setPushEnabled(Boolean(savedPush));if(savedPush)void api('/notifications/devices/register',saved,{expoPushToken:savedPush,deviceName:Device.modelName||'Android'}).catch(()=>{});}
           else await session.clear();
         }
       }catch(e){await session.clear();if(active&&e instanceof ApiError&&e.status!==401)setError(errorText(e));}
@@ -219,6 +219,7 @@ function Screen() {
       const current=await api<User>('/users/me',result.accessToken);
       if(current.role!=='CUSTOMER')throw new Error('Ứng dụng dành cho khách hàng. Admin và Staff tiếp tục sử dụng website VoltGo.');
       await session.save(result.accessToken);setToken(result.accessToken);setUser(current);
+      const savedPush=await session.getPushToken();if(savedPush){await api('/notifications/devices/register',result.accessToken,{expoPushToken:savedPush,deviceName:Device.modelName||'Android'}).catch(()=>{});setPushToken(savedPush);setPushEnabled(true);}
       setProfileName(current.fullName||'');setProfilePhone(current.phone||'');setPassword('');
     }catch(e){setError(errorText(e));}
     finally{setBusy(false);}
@@ -226,8 +227,9 @@ function Screen() {
 
   async function logout(){
     const registeredPush=pushToken||await session.getPushToken();
-    if(token&&registeredPush)await api('/notifications/devices/unregister',token,{expoPushToken:registeredPush}).catch(()=>{});
-    await session.clear();await session.clearPushToken();setToken('');setUser(null);setPushToken('');setPushEnabled(false);setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
+    let pushUnregistered=!registeredPush;
+    if(token&&registeredPush){try{await api('/notifications/devices/unregister',token,{expoPushToken:registeredPush});pushUnregistered=true;}catch{pushUnregistered=false;}}
+    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
   }
 
   function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');}

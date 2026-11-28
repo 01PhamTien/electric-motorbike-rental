@@ -166,7 +166,7 @@ function Screen() {
   useEffect(()=>{
     if(!token)return;
     let active=true;
-    void api<{count:number}>('/notifications/unread-count',token).then(v=>{if(active)setUnreadCount(Number((v as any).count??0));}).catch(()=>{});
+    void api<number>('/notifications/unread-count',token).then(v=>{if(active)setUnreadCount(Number(v||0));}).catch(()=>{});
     return()=>{active=false;};
   },[token,refreshKey]);
 
@@ -323,8 +323,8 @@ function Screen() {
   async function openNotifications(){
     setModal('notifications');setBusy(true);setError('');
     try{const [items,count]=await Promise.all([
-      api<Notice[]>('/notifications',token),api<{count:number}>('/notifications/unread-count',token),
-    ]);setNotifications(list(items));setUnreadCount(Number((count as any).count||0));}
+      api<Notice[]>('/notifications',token),api<number>('/notifications/unread-count',token),
+    ]);setNotifications(list(items));setUnreadCount(Number(count||0));}
     catch(e){setError(errorText(e));}
     finally{setBusy(false);}
   }

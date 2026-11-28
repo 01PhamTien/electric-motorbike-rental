@@ -641,7 +641,7 @@ function Screen() {
 
         {modal==='server'&&<ScrollView contentContainerStyle={styles.modalBody}>
           <Text style={styles.muted}>Địa chỉ phải trỏ tới API backend và kết thúc bằng /api. Máy chủ công khai phải dùng HTTPS. Sau khi đổi backend, hãy đăng nhập lại để cấp phiên mới.</Text>
-          <Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api"/>
+          <Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api" autoCapitalize="none"/>
           <ActionButton title={apiConfigBusy?'Đang lưu...':'Lưu cấu hình máy chủ'} onPress={()=>void saveApiConfiguration()} disabled={apiConfigBusy}/>
         </ScrollView>}
         {modal==='profile-edit'&&<ScrollView contentContainerStyle={styles.modalBody}>

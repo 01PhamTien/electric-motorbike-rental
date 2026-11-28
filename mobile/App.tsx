@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, FlatList, Image, Linking, Modal, Platform, Pressable,
   RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
@@ -92,10 +92,11 @@ function Screen() {
   const [bookingDetail,setBookingDetail]=useState<Booking|null>(null),[paymentSummary,setPaymentSummary]=useState<PaymentSummary|null>(null);
   const [payments,setPayments]=useState<Payment[]>([]),[history,setHistory]=useState<StatusHistory[]>([]),[issues,setIssues]=useState<BookingIssue[]>([]),[existingReview,setExistingReview]=useState<{rating:number;comment:string|null}|null>(null);
   const [pickupAt,setPickupAt]=useState(new Date(Date.now()+24*60*60*1000)),[returnAt,setReturnAt]=useState(new Date(Date.now()+48*60*60*1000));
-  const [datePicker,setDatePicker]=useState<'pickup'|'return'|null>(null),[paymentMethod,setPaymentMethod]=useState<'CASH'|'TRANSFER'|'SEPAY'>('CASH');
+  const [datePicker,setDatePicker]=useState<'pickup'|'return'|null>(null),[datePickerStage,setDatePickerStage]=useState<'date'|'time'>('date'),[dateDraft,setDateDraft]=useState(new Date()),[paymentMethod,setPaymentMethod]=useState<'CASH'|'TRANSFER'|'SEPAY'>('CASH');
   const [voucherCode,setVoucherCode]=useState(''),[voucherPreview,setVoucherPreview]=useState<{finalRentalAmount:string;discountAmount:string}|null>(null);
   const [checkout,setCheckout]=useState<Checkout|null>(null);
   const [location,setLocation]=useState<Location.LocationObjectCoords|null>(null);
+  const mapRef=useRef<MapView|null>(null);
   const [reservations,setReservations]=useState<Reservation[]>([]),[batteryAvailability,setBatteryAvailability]=useState<Record<number,number>>({});
   const [notifications,setNotifications]=useState<Notice[]>([]),[unreadCount,setUnreadCount]=useState(0);
   const [issueType,setIssueType]=useState<'BREAKDOWN'|'LOW_BATTERY'|'ACCIDENT'|'OTHER'>('LOW_BATTERY');
@@ -210,6 +211,16 @@ function Screen() {
     ...station,
     distance:location?distanceKm(location.latitude,location.longitude,Number(station.latitude),Number(station.longitude)):null,
   })).sort((a,b)=>(a.distance??999999)-(b.distance??999999)),[stations,location]);
+  const focusMap=useCallback(()=>{
+    const point=location
+      ? {latitude:location.latitude,longitude:location.longitude}
+      : stations[0]
+        ? {latitude:Number(stations[0].latitude),longitude:Number(stations[0].longitude)}
+        : null;
+    if(point)mapRef.current?.animateToRegion({...point,latitudeDelta:.035,longitudeDelta:.035},500);
+  },[location,stations]);
+  useEffect(()=>{if(tab==='map')focusMap();},[tab,focusMap]);
+
   const rentalEstimate=useMemo(()=>{
     const days=Math.max(1,Math.ceil((returnAt.getTime()-pickupAt.getTime())/86400000));
     return days*Number(selectedVehicle?.dailyRate||0);
@@ -451,7 +462,7 @@ function Screen() {
 
       {tab==='map'&&<View style={styles.gap}>
         <ScreenTitle title="Trạm xe quanh bạn" subtitle={location?'Đã xác định vị trí hiện tại':'Bật quyền vị trí để tìm trạm gần nhất'}/>
-        <View style={styles.mapWrap}><MapView style={styles.map} initialRegion={defaultRegion} showsUserLocation={!!location} showsMyLocationButton>
+        <View style={styles.mapWrap}><MapView ref={mapRef} style={styles.map} initialRegion={defaultRegion} onMapReady={focusMap} showsUserLocation={!!location} showsMyLocationButton>
           {stations.map(st=><Marker key={st.id} coordinate={{latitude:Number(st.latitude),longitude:Number(st.longitude)}} title={st.name} description={st.address} pinColor="#0b8b62" onCalloutPress={()=>openDirections(st)}/>)}
         </MapView></View>
         {!location&&<ActionButton title="Cho phép truy cập vị trí" secondary onPress={requestCurrentLocation}/>}
@@ -513,9 +524,28 @@ function Screen() {
         {modal==='booking'&&selectedVehicle&&<ScrollView contentContainerStyle={styles.modalBody}>
           <Text style={styles.cardTitle}>{selectedVehicle.model?.brand} {selectedVehicle.model?.name}</Text>
           <Text style={styles.muted}>Trạm nhận: {selectedVehicle.station?.name}</Text>
-          <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>Thời gian nhận xe</Text><ActionButton secondary title={dateText(pickupAt.toISOString())} onPress={()=>setDatePicker('pickup')}/></View>
-          <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>Thời gian trả xe</Text><ActionButton secondary title={dateText(returnAt.toISOString())} onPress={()=>setDatePicker('return')}/></View>
-          {datePicker&&<DateTimePicker value={datePicker==='pickup'?pickupAt:returnAt} mode="datetime" display={Platform.OS==='ios'?'spinner':'default'} minimumDate={datePicker==='return'?pickupAt:new Date()} onChange={(event,date)=>{if(event.type==='set'&&date){if(datePicker==='pickup')setPickupAt(date);else setReturnAt(date);}setDatePicker(null);}}/>}
+          <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>Thời gian nhận xe</Text><ActionButton secondary title={dateText(pickupAt.toISOString())} onPress={()=>{setDatePicker('pickup');setDatePickerStage('date');setDateDraft(pickupAt);}}/></View>
+          <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>Thời gian trả xe</Text><ActionButton secondary title={dateText(returnAt.toISOString())} onPress={()=>{setDatePicker('return');setDatePickerStage('date');setDateDraft(returnAt);}}/></View>
+          {datePicker&&<DateTimePicker
+            value={Platform.OS==='android'&&datePickerStage==='time'?dateDraft:(datePicker==='pickup'?pickupAt:returnAt)}
+            mode={Platform.OS==='ios'?'datetime':datePickerStage}
+            display={Platform.OS==='ios'?'spinner':datePickerStage==='date'?'calendar':'clock'}
+            minimumDate={Platform.OS==='android'&&datePickerStage==='date'?(datePicker==='return'?pickupAt:new Date()):undefined}
+            onChange={(event,date)=>{
+              if(event.type==='set'&&date){
+                if(Platform.OS==='android'&&datePickerStage==='date'){
+                  setDateDraft(date);
+                  setDatePickerStage('time');
+                  return;
+                }
+                const selected=new Date(Platform.OS==='android'?dateDraft:date);
+                if(Platform.OS==='android')selected.setHours(date.getHours(),date.getMinutes(),0,0);
+                if(datePicker==='pickup')setPickupAt(selected);else setReturnAt(selected);
+              }
+              setDatePicker(null);
+              setDatePickerStage('date');
+            }}
+          />}
           <Panel><Text style={styles.cardTitle}>Chi phí dự kiến</Text><Text>Tiền thuê: {money(rentalEstimate)}</Text><Text>Tiền cọc: {money(selectedVehicle.depositAmount)}</Text><Text style={styles.price}>Tổng dự kiến: {money(rentalEstimate+Number(selectedVehicle.depositAmount))}</Text></Panel>
           <Field label="Mã voucher (không bắt buộc)" value={voucherCode} onChangeText={v=>{setVoucherCode(v);setVoucherPreview(null);}} placeholder="Nhập mã ưu đãi"/>
           <ActionButton title="Kiểm tra voucher" secondary onPress={()=>void previewVoucher()} disabled={busy}/>

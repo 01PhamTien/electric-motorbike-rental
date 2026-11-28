@@ -74,7 +74,7 @@ function ActionButton({title,onPress,disabled=false,secondary=false}:{title:stri
 function Field({label,value,onChangeText,placeholder,secureTextEntry=false,multiline=false,keyboardType='default'}:{
   label:string;value:string;onChangeText:(value:string)=>void;placeholder?:string;secureTextEntry?:boolean;multiline?:boolean;keyboardType?:'default'|'email-address'|'phone-pad'|'numeric';
 }) {
-  return <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>{label}</Text><TextInput style={[styles.input,multiline&&styles.multiline]} value={value} onChangeText={onChangeText} placeholder={placeholder||label} secureTextEntry={secureTextEntry} multiline={multiline} keyboardType={keyboardType} autoCapitalize={keyboardType==='email-address'?'none':'sentences'} /></View>;
+  return <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>{label}</Text><TextInput style={[styles.input,multiline&&styles.multiline]} value={value} onChangeText={onChangeText} placeholder={placeholder||label} secureTextEntry={secureTextEntry} multiline={multiline} keyboardType={keyboardType} autoCapitalize={autoCapitalize||(keyboardType==='email-address'?'none':'sentences')} /></View>;
 }
 function Panel({children}:{children:React.ReactNode}) { return <View style={styles.panel}>{children}</View>; }
 function StatusPill({status}:{status:string}) { return <Text style={styles.status}>{statusLabel[status]||status}</Text>; }
@@ -440,7 +440,7 @@ function Screen() {
     <Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text>
     <Text style={styles.authTitle}>{isRegister?'Tạo tài khoản':'Chào mừng trở lại'}</Text>
     <Text style={styles.muted}>Di chuyển xanh, khám phá tự do.</Text>
-    <Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api"/>
+    <Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api" autoCapitalize="none"/>
     <ActionButton title={apiConfigBusy?'Đang lưu...':'Lưu địa chỉ máy chủ'} secondary onPress={()=>void saveApiConfiguration()} disabled={apiConfigBusy}/>
     <Text style={styles.smallCenter}>Máy ảo Android mặc định dùng 10.0.2.2. Điện thoại thật cần IP LAN của máy chủ hoặc địa chỉ HTTPS công khai.</Text>
     {isRegister&&<Field label="Họ và tên" value={authName} onChangeText={setAuthName} placeholder="Nguyễn Văn A"/>}

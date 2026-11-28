@@ -1,7 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 const KEY = 'voltgo.accessToken';
 const base = (process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000/api').replace(/\/+$/, '');
-export const session = { get: () => SecureStore.getItemAsync(KEY), save: (token: string) => SecureStore.setItemAsync(KEY, token), clear: () => SecureStore.deleteItemAsync(KEY) };
+const PUSH_KEY = 'voltgo.expoPushToken';
+export const session = { get: () => SecureStore.getItemAsync(KEY), save: (token: string) => SecureStore.setItemAsync(KEY, token), clear: () => SecureStore.deleteItemAsync(KEY), getPushToken: () => SecureStore.getItemAsync(PUSH_KEY), savePushToken: (token: string) => SecureStore.setItemAsync(PUSH_KEY, token), clearPushToken: () => SecureStore.deleteItemAsync(PUSH_KEY) };
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 export async function api<T>(path: string, token?: string, body?: object, method?: HttpMethod): Promise<T> {

@@ -285,7 +285,7 @@ function Screen() {
   },[checkout]);
 
   async function openBooking(item:Booking){
-    setSelectedBooking(item);setBookingDetail(item);setPaymentSummary(null);setPayments([]);setHistory([]);
+    setSelectedBooking(item);setBookingDetail(item);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);
     setModal('booking-detail');await loadBookingDetail(item.id);
   }
   async function cancelBooking(){

@@ -447,6 +447,7 @@ function Screen() {
     <Field label="Email" value={email} onChangeText={setEmail} placeholder="ban@example.com" keyboardType="email-address"/>
     {isRegister&&<Field label="Số điện thoại" value={authPhone} onChangeText={setAuthPhone} placeholder="09..." keyboardType="phone-pad"/>}
     <Field label="Mật khẩu" value={password} onChangeText={setPassword} secureTextEntry placeholder="Tối thiểu 6 ký tự"/>
+    {!!notice&&<Text style={styles.successText}>{notice}</Text>}
     {!!error&&<Text style={styles.error}>{error}</Text>}
     <ActionButton title={busy?'Đang xử lý...':isRegister?'Đăng ký tài khoản':'Đăng nhập'} onPress={()=>void authenticate()} disabled={busy}/>
     <Pressable onPress={()=>{setIsRegister(!isRegister);setError('');}}><Text style={styles.link}>{isRegister?'Đã có tài khoản? Đăng nhập':'Chưa có tài khoản? Đăng ký ngay'}</Text></Pressable>
@@ -554,7 +555,7 @@ function Screen() {
             value={Platform.OS==='android'&&datePickerStage==='time'?dateDraft:(datePicker==='pickup'?pickupAt:returnAt)}
             mode={Platform.OS==='ios'?'datetime':datePickerStage}
             display={Platform.OS==='ios'?'spinner':datePickerStage==='date'?'calendar':'clock'}
-            minimumDate={Platform.OS==='android'&&datePickerStage==='date'?(datePicker==='return'?pickupAt:new Date()):undefined}
+            minimumDate={Platform.OS==='android'&&datePickerStage==='time'?undefined:(datePicker==='return'?pickupAt:new Date())}
             onChange={(event,date)=>{
               if(event.type==='set'&&date){
                 if(Platform.OS==='android'&&datePickerStage==='date'){

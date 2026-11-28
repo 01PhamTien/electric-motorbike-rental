@@ -45,7 +45,7 @@ type Reservation = {id:number;status:string;expiresAt:string;station?:Station;ve
 type Notice = {id:number;title:string;message:string;type:string;createdAt:string;readAt:string|null;relatedBookingId:number|null};
 type Checkout = {action:string;method:string;fields:Record<string,string>};
 type Tab = 'home'|'map'|'vehicles'|'bookings'|'profile';
-type ModalName = 'vehicle'|'booking'|'booking-detail'|'checkout'|'swap'|'notifications'|'issue'|'review'|null;
+type ModalName = 'vehicle'|'booking'|'booking-detail'|'checkout'|'swap'|'notifications'|'issue'|'review'|'profile-edit'|'password'|null;
 
 const statusLabel:Record<string,string> = {
   ACTIVE:'Sẵn sàng',RENTING:'Đang thuê',PENDING:'Chờ xác nhận',CONFIRMED:'Đã xác nhận',
@@ -101,7 +101,7 @@ function Screen() {
   const [reviewRating,setReviewRating]=useState(5),[reviewComment,setReviewComment]=useState('');
   const [profileName,setProfileName]=useState(''),[profilePhone,setProfilePhone]=useState('');
   const [currentPassword,setCurrentPassword]=useState(''),[newPassword,setNewPassword]=useState('');
-  const [pushEnabled,setPushEnabled]=useState(false);
+  const [pushEnabled,setPushEnabled]=useState(false),[pushToken,setPushToken]=useState(''),[locationKey,setLocationKey]=useState(0);
 
   const refresh = useCallback(()=>setRefreshKey(value=>value+1),[]);
   const loadBookingDetail = useCallback(async (id:number) => {
@@ -181,7 +181,7 @@ function Screen() {
       }catch{if(active)setNotice('Không lấy được vị trí hiện tại. Bạn vẫn có thể xem danh sách trạm.');}
     })();
     return()=>{active=false;};
-  },[token,tab]);
+  },[token,tab,locationKey]);
 
   useEffect(()=>{
     if(!token)return;
@@ -224,8 +224,8 @@ function Screen() {
   }
 
   async function logout(){
-    if(token)await api('/notifications/devices/unregister',token,{expoPushToken:pushEnabled?'': ''}).catch(()=>{});
-    await session.clear();setToken('');setUser(null);setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
+    if(token&&pushToken)await api('/notifications/devices/unregister',token,{expoPushToken:pushToken}).catch(()=>{});
+    await session.clear();setToken('');setUser(null);setPushToken('');setPushEnabled(false);setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
   }
 
   function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');}
@@ -289,11 +289,12 @@ function Screen() {
   async function openSwap(){
     setModal('swap');setBusy(true);setError('');
     try{
-      const [mine,availability]=await Promise.all([
+      const [mine,availability,myBookings]=await Promise.all([
         api<Reservation[]>('/batteries/reservations/my',token),
         api<Array<{stationId:number;availableBatteryCount:number}>>('/battery-swap/availability'),
+        api<Booking[]>('/bookings/my',token),
       ]);
-      setReservations(list(mine));setBatteryAvailability(Object.fromEntries(list(availability).map(x=>[x.stationId,x.availableBatteryCount])));
+      setReservations(list(mine));setBookings(list(myBookings));setBatteryAvailability(Object.fromEntries(list(availability).map(x=>[x.stationId,x.availableBatteryCount])));
     }catch(e){setError(errorText(e));}
     finally{setBusy(false);}
   }
@@ -380,10 +381,12 @@ function Screen() {
       if(!projectId)throw new Error('Cần cấu hình EAS projectId trước khi đăng ký thông báo đẩy. Xem mobile/README.md.');
       const push=await Notifications.getExpoPushTokenAsync({projectId});
       await api('/notifications/devices/register',token,{expoPushToken:push.data,deviceName:Device.modelName||'Android'});
-      setPushEnabled(true);setNotice('Đã bật thông báo đẩy cho VoltGo.');
+      setPushToken(push.data);setPushEnabled(true);setNotice('Đã bật thông báo đẩy cho VoltGo.');
     }catch(e){setError(errorText(e));}
     finally{setBusy(false);}
   }
+
+  function requestCurrentLocation(){setLocationKey(value=>value+1);}
 
   function openDirections(station:Station){
     const url='https://www.google.com/maps/dir/?api=1&destination='+station.latitude+','+station.longitude;
@@ -440,7 +443,7 @@ function Screen() {
         <View style={styles.mapWrap}><MapView style={styles.map} initialRegion={defaultRegion} showsUserLocation={!!location} showsMyLocationButton>
           {stations.map(st=><Marker key={st.id} coordinate={{latitude:Number(st.latitude),longitude:Number(st.longitude)}} title={st.name} description={st.address} pinColor="#0b8b62" onCalloutPress={()=>openDirections(st)}/>)}
         </MapView></View>
-        {!location&&<ActionButton title="Cho phép truy cập vị trí" secondary onPress={()=>{setTab('map');refresh();}}/>}
+        {!location&&<ActionButton title="Cho phép truy cập vị trí" secondary onPress={requestCurrentLocation}/>}
         <ScreenTitle title="Danh sách trạm" subtitle="Sắp xếp theo khoảng cách nếu có vị trí"/>
         {sortedStations.map(st=><Panel key={st.id}><Text style={styles.cardTitle}>{st.name}</Text><Text style={styles.muted}>{st.address}</Text><View style={styles.rowBetween}>{st.distance!==null&&<Text style={styles.distance}>{st.distance.toFixed(1)} km</Text>}<Pressable onPress={()=>openDirections(st)}><Text style={styles.link}>Chỉ đường ↗</Text></Pressable></View></Panel>)}
       </View>}
@@ -540,7 +543,7 @@ function Screen() {
           <Text style={styles.sectionTitle}>Đơn đang sử dụng</Text>
           {bookings.filter(b=>b.status==='RENTING').map(b=><Panel key={b.id}><Text style={styles.cardTitle}>Đơn #{b.id} · {b.vehicle?.model?.name}</Text><Text>{b.vehicle?.station?.name||'Chưa rõ trạm'}</Text><Text>Pin sẵn sàng tại trạm: {batteryAvailability[b.vehicle?.station?.id||0]??'—'}</Text><ActionButton title="Giữ lượt đổi pin" onPress={()=>void reserveBattery(b)} disabled={busy||!b.vehicle?.station?.id||!(batteryAvailability[b.vehicle?.station?.id||0]>0)}/></Panel>)}
           <Text style={styles.sectionTitle}>Lượt giữ pin của tôi</Text>
-          {reservations.map(r=><Panel key={r.id}><Text style={styles.cardTitle}>Lượt #{r.id} · {statusLabel[r.status]||r.status}</Text><Text>{r.station?.name||'Trạm '+r.station?.id} · {r.vehicle?.code||'Xe thuê'}</Text><Text className="muted">Hết hạn: {dateText(r.expiresAt)}</Text>{r.status==='RESERVED'&&<ActionButton title="Hủy lượt giữ pin" secondary onPress={()=>void cancelReservation(r.id)} disabled={busy}/>}</Panel>)}
+          {reservations.map(r=><Panel key={r.id}><Text style={styles.cardTitle}>Lượt #{r.id} · {statusLabel[r.status]||r.status}</Text><Text>{r.station?.name||'Trạm '+r.station?.id} · {r.vehicle?.code||'Xe thuê'}</Text><Text style={styles.muted}>Hết hạn: {dateText(r.expiresAt)}</Text>{r.status==='RESERVED'&&<ActionButton title="Hủy lượt giữ pin" secondary onPress={()=>void cancelReservation(r.id)} disabled={busy}/>}</Panel>)}
           {!reservations.length&&<Text style={styles.empty}>Chưa có lượt giữ pin.</Text>}
         </ScrollView>}
 

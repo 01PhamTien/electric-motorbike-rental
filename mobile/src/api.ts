@@ -12,7 +12,7 @@ export function normalizeApiBaseUrl(value: string): string {
   const protocol = match[1].toLowerCase();
   const authority = match[2];
   if (authority.includes('@')) throw new Error('Không đưa tên đăng nhập hoặc mật khẩu vào địa chỉ API.');
-  if ((match[3] || '').replace(/\\/+$/, '') !== 'api') throw new Error('Địa chỉ API phải kết thúc bằng /api.');
+  if ((match[3] || '').replace(/\/+$/, '') !== 'api') throw new Error('Địa chỉ API phải kết thúc bằng /api.');
   const hostname = authority.startsWith('[') ? authority.slice(1, authority.indexOf(']')) : authority.split(':')[0].toLowerCase();
   const localHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '10.0.2.2' ||
     hostname === '::1' || hostname.endsWith('.local') || hostname.startsWith('10.') ||

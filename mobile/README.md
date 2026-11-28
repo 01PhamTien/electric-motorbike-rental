@@ -54,6 +54,7 @@ Sửa `.env`:
 - Android Emulator: `EXPO_PUBLIC_API_URL=http://10.0.2.2:3000/api`
 - Điện thoại thật: dùng IP LAN của máy chạy backend, ví dụ `http://192.168.1.10:3000/api`; điện thoại và máy tính phải cùng mạng Wi-Fi, Windows Firewall phải cho phép cổng backend.
 - Truy cập qua Internet: dùng HTTPS Cloudflare Tunnel hiện tại, ví dụ `https://ten-tunnel.trycloudflare.com/api`.
+- Có thể thay đổi địa chỉ API ngay trên màn hình đăng nhập hoặc trong mục Cá nhân → Cấu hình máy chủ API; địa chỉ được lưu trong SecureStore. Máy chủ ngoài mạng nội bộ bắt buộc dùng HTTPS.
 
 Không dùng `localhost` trên điện thoại thật vì localhost lúc đó là chính điện thoại. Chỉ dùng HTTP local khi phát triển; build phát hành cần HTTPS.
 

@@ -43,6 +43,7 @@ type Payment = {id:number;purpose:string;method:string;amount:string;note?:strin
 type StatusHistory = {id:number;fromStatus:string;toStatus:string;reason?:string|null;createdAt:string};
 type Reservation = {id:number;status:string;expiresAt:string;station?:Station;vehicle?:Vehicle;bookingId:number};
 type Notice = {id:number;title:string;message:string;type:string;createdAt:string;readAt:string|null;relatedBookingId:number|null};
+type BookingIssue = {id:number;issueType:string;severity:string;status:string;description:string;resolutionNote?:string|null;createdAt:string};
 type Checkout = {action:string;method:string;fields:Record<string,string>};
 type Tab = 'home'|'map'|'vehicles'|'bookings'|'profile';
 type ModalName = 'vehicle'|'booking'|'booking-detail'|'checkout'|'swap'|'notifications'|'issue'|'review'|'profile-edit'|'password'|null;
@@ -87,7 +88,7 @@ function Screen() {
   const [search,setSearch]=useState(''),[onlyAvailable,setOnlyAvailable]=useState(true);
   const [selectedVehicle,setSelectedVehicle]=useState<Vehicle|null>(null),[selectedBooking,setSelectedBooking]=useState<Booking|null>(null);
   const [bookingDetail,setBookingDetail]=useState<Booking|null>(null),[paymentSummary,setPaymentSummary]=useState<PaymentSummary|null>(null);
-  const [payments,setPayments]=useState<Payment[]>([]),[history,setHistory]=useState<StatusHistory[]>([]);
+  const [payments,setPayments]=useState<Payment[]>([]),[history,setHistory]=useState<StatusHistory[]>([]),[issues,setIssues]=useState<BookingIssue[]>([]),[existingReview,setExistingReview]=useState<{rating:number;comment:string|null}|null>(null);
   const [pickupAt,setPickupAt]=useState(new Date(Date.now()+24*60*60*1000)),[returnAt,setReturnAt]=useState(new Date(Date.now()+48*60*60*1000));
   const [datePicker,setDatePicker]=useState<'pickup'|'return'|null>(null),[paymentMethod,setPaymentMethod]=useState<'CASH'|'TRANSFER'|'SEPAY'>('CASH');
   const [voucherCode,setVoucherCode]=useState(''),[voucherPreview,setVoucherPreview]=useState<{finalRentalAmount:string;discountAmount:string}|null>(null);
@@ -112,12 +113,16 @@ function Screen() {
       api<PaymentSummary>('/bookings/'+id+'/payments/summary',token),
       api<Payment[]>('/bookings/'+id+'/payments',token),
       api<StatusHistory[]>('/bookings/'+id+'/history',token),
+      api<{rating:number;comment:string|null}|null>('/bookings/'+id+'/review',token),
+      api<BookingIssue[]>('/bookings/'+id+'/issues',token),
     ]);
     if(results[0].status==='fulfilled'){setBookingDetail(results[0].value);setSelectedBooking(results[0].value);}
     else setError(errorText(results[0].reason));
     if(results[1].status==='fulfilled')setPaymentSummary(results[1].value);
     if(results[2].status==='fulfilled')setPayments(list(results[2].value));
     if(results[3].status==='fulfilled')setHistory(list(results[3].value));
+    if(results[4].status==='fulfilled')setExistingReview(results[4].value);
+    if(results[5].status==='fulfilled')setIssues(list(results[5].value));
     setBusy(false);
   },[token]);
 
@@ -256,7 +261,7 @@ function Screen() {
         vehicleId:selectedVehicle.id,pickupAt:pickupAt.toISOString(),returnAt:returnAt.toISOString(),
         preferredPaymentMethod:paymentMethod,...(voucherPreview?{voucherCode:voucherCode.trim()}:{}),
       });
-      setModal('booking-detail');setSelectedBooking(created);setBookingDetail(created);setPaymentSummary(null);setPayments([]);setHistory([]);
+      setModal('booking-detail');setSelectedBooking(created);setBookingDetail(created);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);
       refresh();
       await loadBookingDetail(created.id);
       if(paymentMethod==='SEPAY')await startCheckout(created.id);
@@ -528,11 +533,12 @@ function Screen() {
             {bookingDetail.preferredPaymentMethod==='TRANSFER'&&<Text style={styles.muted}>Vui lòng làm theo hướng dẫn chuyển khoản của nhân viên. Trạng thái sẽ cập nhật sau khi đối soát.</Text>}
             <Text style={styles.sectionTitle}>Lịch sử giao dịch</Text>
             {payments.map(p=><Panel key={p.id}><Text style={styles.cardTitle}>{p.purpose==='RENT'?'Tiền thuê':p.purpose==='DEPOSIT'?'Tiền cọc':p.purpose==='REFUND'?'Hoàn tiền':'Phụ phí'} · {money(p.amount)}</Text><Text style={styles.muted}>{p.method} · {dateText(p.createdAt)}</Text>{!!p.note&&<Text>{p.note}</Text>}</Panel>)}
+            {!!issues.length&&<><Text style={styles.sectionTitle}>Yêu cầu hỗ trợ</Text>{issues.map(issue=><Panel key={issue.id}><Text style={styles.cardTitle}>{issue.issueType==='LOW_BATTERY'?'Pin yếu':issue.issueType==='BREAKDOWN'?'Xe bị hỏng':issue.issueType==='ACCIDENT'?'Tai nạn':'Vấn đề khác'} · {statusLabel[issue.status]||issue.status}</Text><Text>{issue.description}</Text>{!!issue.resolutionNote&&<Text style={styles.muted}>Phản hồi: {issue.resolutionNote}</Text>}<Text style={styles.muted}>{dateText(issue.createdAt)}</Text></Panel>)}</>}
             <Text style={styles.sectionTitle}>Lịch sử trạng thái</Text>
             {history.map(h=><View key={h.id} style={styles.historyRow}><Text style={styles.cardTitle}>{statusLabel[h.toStatus]||h.toStatus}</Text><Text style={styles.muted}>{dateText(h.createdAt)} · {h.reason||''}</Text></View>)}
             {['PENDING','CONFIRMED'].includes(bookingDetail.status)&&<ActionButton title="Yêu cầu hủy đơn" secondary onPress={()=>Alert.alert('Hủy đơn thuê','Bạn có chắc muốn gửi yêu cầu hủy đơn này?', [{text:'Không',style:'cancel'},{text:'Xác nhận hủy',style:'destructive',onPress:()=>void cancelBooking()}])} disabled={busy}/>}
             {bookingDetail.status==='RENTING'&&<><ActionButton title="Báo cáo sự cố" secondary onPress={()=>setModal('issue')}/><ActionButton title="Giữ pin / Đổi pin" secondary onPress={()=>void openSwap()}/></>}
-            {bookingDetail.status==='COMPLETED'&&<ActionButton title="Đánh giá xe" secondary onPress={()=>setModal('review')}/>}
+            {bookingDetail.status==='COMPLETED'&&(existingReview?<Text style={styles.successText}>Bạn đã đánh giá chuyến đi này · {existingReview.rating}/5 ★</Text>:<ActionButton title="Đánh giá xe" secondary onPress={()=>setModal('review')}/>)}
           </>}
         </ScrollView>}
 

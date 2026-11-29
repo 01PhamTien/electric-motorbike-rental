@@ -118,6 +118,7 @@ function Screen() {
   const [datePicker,setDatePicker]=useState<'pickup'|'return'|null>(null),[datePickerStage,setDatePickerStage]=useState<'date'|'time'>('date'),[dateDraft,setDateDraft]=useState(new Date()),[paymentMethod,setPaymentMethod]=useState<'CASH'|'TRANSFER'|'SEPAY'>('CASH');
   const [voucherCode,setVoucherCode]=useState(''),[voucherPreview,setVoucherPreview]=useState<{finalRentalAmount:string;discountAmount:string}|null>(null);
   const [checkout,setCheckout]=useState<Checkout|null>(null);
+  const [lastSync,setLastSync]=useState<number|null>(null),[syncProblem,setSyncProblem]=useState(false);
   const [location,setLocation]=useState<Location.LocationObjectCoords|null>(null);
   const mapRef=useRef<MapView|null>(null);
   const [reservations,setReservations]=useState<Reservation[]>([]),[batteryAvailability,setBatteryAvailability]=useState<Record<number,number>>({});
@@ -132,7 +133,7 @@ function Screen() {
 
   const refresh = useCallback(()=>setRefreshKey(value=>value+1),[]);
   const detailSequence=useRef(0);
-  const loadBookingDetail = useCallback(async (id:number,silent=false,isCurrent=()=>true) => {
+  const loadBookingDetail = useCallback(async (id:number,silent=false,isCurrent:()=>boolean=()=>true) => {
     if (!token) return;
     const request=++detailSequence.current;
     if(!silent){setBusy(true);setError('');}
@@ -226,18 +227,30 @@ function Screen() {
         if(tab==='home'||tab==='vehicles'||modal==='booking')jobs.push(api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token).then(v=>{if(active)setVehicles(list(v));}));
         if(tab==='home'||tab==='map')jobs.push(api<Station[]|{items:Station[]}>('/stations',token).then(v=>{if(active)setStations(old=>{const next=list(v).filter(x=>x.isActive!==false);return JSON.stringify(old)===JSON.stringify(next)?old:next;});}));
         if(modal==='booking-detail'&&selectedBooking?.id)jobs.push(loadBookingDetail(selectedBooking.id,true,()=>active));
+        if(modal==='checkout'&&selectedBooking?.id){
+          const id=selectedBooking.id;
+          jobs.push(api<PaymentSummary>('/bookings/'+id+'/payments/summary',token).then(summary=>{
+            if(!active)return;
+            setPaymentSummary(summary);
+            if(summary.rental.outstanding<=0&&summary.deposit.collected>=summary.deposit.amountExpected){
+              setCheckout(null);setModal('booking-detail');setNotice('Máy chủ đã xác nhận thu đủ tiền thuê và tiền cọc.');
+              void loadBookingDetail(id);refresh();
+            }
+          }));
+        }
         if(modal==='notifications')jobs.push(api<Notice[]>('/notifications',token).then(v=>{if(active)setNotifications(list(v));}));
         if(modal==='swap'){
           jobs.push(api<Reservation[]>('/batteries/reservations/my',token).then(v=>{if(active)setReservations(list(v));}));
           jobs.push(api<Array<{stationId:number;availableBatteryCount:number}>>('/battery-swap/availability').then(v=>{if(active)setBatteryAvailability(Object.fromEntries(list(v).map(x=>[x.stationId,x.availableBatteryCount])));}));
         }
-        await Promise.allSettled(jobs);
+        const outcomes=await Promise.allSettled(jobs);
+        if(active){const failed=outcomes.some(result=>result.status==='rejected');setSyncProblem(failed);if(!failed)setLastSync(Date.now());}
       }finally{running=false;}
     };
     const timer=setInterval(()=>void tick(),12000);
     const subscription=AppState.addEventListener('change',state=>{if(state==='active')void tick();});
     return()=>{active=false;clearInterval(timer);subscription.remove();};
-  },[token,busy,tab,modal,selectedBooking?.id,loadBookingDetail]);
+  },[token,busy,tab,modal,selectedBooking?.id,loadBookingDetail,refresh]);
   useEffect(()=>{if(!token)detailSequence.current+=1;},[token]);
 
   useEffect(()=>{
@@ -358,7 +371,7 @@ function Screen() {
     let pushUnregistered=!registeredPush;
     if(token&&registeredPush){try{await api('/notifications/devices/unregister',token,{expoPushToken:registeredPush});pushUnregistered=true;}catch{pushUnregistered=false;}}
     detailSequence.current+=1;setBookingDetail(null);setSelectedBooking(null);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);setReservations([]);setSelectedVehicle(null);setCheckout(null);setTab('home');
-    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
+    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setLastSync(null);setSyncProblem(false);setModal(null);setNotice('');
   }
 
   async function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');setVehicleReviews([]);setVehicleReviewSummary({total:0,averageRating:null});try{const result=await api<{items:VehicleReview[];total:number;averageRating:number|null}>('/vehicles/'+vehicle.id+'/reviews');setVehicleReviews(list(result.items));setVehicleReviewSummary({total:result.total,averageRating:result.averageRating});}catch{}}
@@ -738,7 +751,7 @@ function Screen() {
             <Panel><Text style={styles.cardTitle}>{bookingDetail.vehicle?.model?.brand} {bookingDetail.vehicle?.model?.name}</Text><Text>{bookingDetail.vehicle?.code} · {bookingDetail.vehicle?.station?.name}</Text><Text>Nhận: {dateText(bookingDetail.pickupAt)}</Text><Text>Trả: {dateText(bookingDetail.returnAt)}</Text><Text>Phương thức: {bookingDetail.preferredPaymentMethod||'CASH'}</Text><Text>Hạn giữ chỗ: {dateText(bookingDetail.holdExpiresAt||undefined)}</Text></Panel>
             {paymentSummary&&<Panel><Text style={styles.cardTitle}>Tổng quan thanh toán</Text><Text>Tiền thuê: {money(paymentSummary.rental.collected)} / {money(paymentSummary.rental.amountDue)}</Text><Text>Tiền cọc đã thu: {money(paymentSummary.deposit.collected)}</Text><Text>Đã khấu trừ: {money(paymentSummary.deposit.deductions)}</Text><Text>Đã hoàn: {money(paymentSummary.deposit.refunded)}</Text><Text>Tiền cọc có thể hoàn: {money(paymentSummary.deposit.refundable)}</Text><Text>Phụ phí còn lại: {money(paymentSummary.extras.outstanding)}</Text></Panel>}
             {bookingDetail.preferredPaymentMethod==='SEPAY'&&paymentSummary&&!['CANCELLED','EXPIRED','COMPLETED'].includes(bookingDetail.status)&&(paymentSummary.rental.outstanding>0||paymentSummary.deposit.collected<paymentSummary.deposit.amountExpected)&&<ActionButton title="Thanh toán tiền thuê + tiền cọc" onPress={()=>void startCheckout(bookingDetail.id)} disabled={busy}/>}
-            <Text style={styles.syncText}>●  Tự đồng bộ trạng thái đơn và thanh toán</Text>
+            <Text style={[styles.syncText,syncProblem&&{color:"#986015"}]}>{syncProblem?"Đang thử kết nối lại máy chủ":"●  Tự đồng bộ trạng thái đơn và thanh toán"}{lastSync&&!syncProblem?" · "+new Date(lastSync).toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"}):""}</Text>
             {bookingDetail.preferredPaymentMethod==='CASH'&&<Text style={styles.muted}>Vui lòng thanh toán tiền mặt tại trạm và nhận xác nhận từ nhân viên.</Text>}
             {bookingDetail.preferredPaymentMethod==='TRANSFER'&&<Text style={styles.muted}>Vui lòng làm theo hướng dẫn chuyển khoản của nhân viên. Trạng thái sẽ cập nhật sau khi đối soát.</Text>}
             <Text style={styles.sectionTitle}>Lịch sử giao dịch</Text>
@@ -753,8 +766,8 @@ function Screen() {
         </ScrollView>}
 
         {modal==='checkout'&&checkout&&<View style={styles.flex}><Text style={styles.muted}>Không đóng ứng dụng khi đang chuyển tới cổng thanh toán. Sau khi SePay chuyển hướng về, trạng thái giao dịch sẽ tự cập nhật khi máy chủ xác nhận.</Text><WebView style={styles.flex} originWhitelist={['*']} source={{html:checkoutHtml}} onNavigationStateChange={nav=>{
-          if(nav.url.includes('/api/payments/sepay/return')||nav.url.includes('/bookings/')&&nav.url.includes('/payments')){
-            setCheckout(null);setModal('booking-detail');if(bookingDetail)void loadBookingDetail(bookingDetail.id);setNotice('Đã quay lại từ cổng thanh toán. Hệ thống đang tự đối soát giao dịch.');
+          if([checkout.fields.success_url,checkout.fields.error_url,checkout.fields.cancel_url].some(url=>Boolean(url)&&nav.url.split('?')[0]===url.split('?')[0])){
+            setCheckout(null);setModal('booking-detail');if(selectedBooking?.id)void loadBookingDetail(selectedBooking.id);setNotice('Đã quay lại từ cổng thanh toán. Hệ thống đang tự đối soát giao dịch.');
           }
         }}/></View>}
 

@@ -2,7 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 const KEY = 'voltgo.accessToken';
 const PUSH_KEY = 'voltgo.expoPushToken';
 const API_BASE_KEY = 'voltgo.apiBaseUrl';
-const DEFAULT_BASE = (process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000/api').replace(/\/+$/, '');
+const DEFAULT_BASE = (process.env.EXPO_PUBLIC_API_URL || 'https://recant-factsheet-fragility.ngrok-free.dev/api').replace(/\/+$/, '');
 let activeBase: string | null = null;
 
 export function normalizeApiBaseUrl(value: string): string {
@@ -52,7 +52,7 @@ export async function api<T>(path: string, token?: string, body?: object, method
   try {
     const response = await fetch(base + path, {
       method: verb,
-      headers: { Accept: 'application/json', ...(body ? {'Content-Type':'application/json'} : {}), ...(token ? {Authorization:'Bearer '+token} : {}) },
+      headers: { Accept: 'application/json', ...(/\.ngrok-free\.(?:dev|app)\/api$/i.test(base) ? {'ngrok-skip-browser-warning':'true'} : {}), ...(body ? {'Content-Type':'application/json'} : {}), ...(token ? {Authorization:'Bearer '+token} : {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });

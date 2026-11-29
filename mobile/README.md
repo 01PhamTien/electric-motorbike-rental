@@ -37,7 +37,7 @@ git status
 git switch main
 git pull --ff-only origin main
 cd mobile
-npm install
+npm ci
 ```
 
 Nếu đang làm trên nhánh phát triển chưa merge, checkout nhánh tương ứng thay vì main.
@@ -54,7 +54,7 @@ Sửa `.env`:
 
 - Android Emulator: `EXPO_PUBLIC_API_URL=http://10.0.2.2:3000/api`
 - Điện thoại thật: dùng IP LAN của máy chạy backend, ví dụ `http://192.168.1.10:3000/api`; điện thoại và máy tính phải cùng mạng Wi-Fi, Windows Firewall phải cho phép cổng backend.
-- Truy cập qua Internet: dùng HTTPS Cloudflare Tunnel hiện tại, ví dụ `https://ten-tunnel.trycloudflare.com/api`.
+- Truy cập qua Internet (deploy hiện tại): dùng URL HTTPS ngrok cố định, ví dụ `https://your-domain.ngrok-free.dev/api`. Thay domain thật. Cloudflare Quick Tunnel chỉ là phương án dự phòng.
 - Có thể thay đổi địa chỉ API trong mục Cấu hình máy chủ trên màn hình đăng nhập; địa chỉ được lưu trong SecureStore. Để tránh gửi phiên đăng nhập tới máy chủ khác, cần đăng xuất trước khi đổi máy chủ. Máy chủ ngoài mạng nội bộ bắt buộc dùng HTTPS.
 
 Không dùng `localhost` trên điện thoại thật vì localhost lúc đó là chính điện thoại. Chỉ dùng HTTP local khi phát triển; build phát hành cần HTTPS.
@@ -85,31 +85,64 @@ npx expo start --lan -c
 
 Expo Go SDK 54 hỗ trợ chạy giao diện và thông báo trong app. Remote push trên Android không được hỗ trợ trong Expo Go từ SDK 53; dùng native build nếu cần push. Debug APK CI (assembleDebug) có thể không chứa JS bundle và báo Unable to load script khi chạy độc lập; không dùng artifact này thay cho APK preview.
 
-## 5. Bật push notification và chuẩn bị APK
+## 5. Build APK độc lập và cấu hình push
 
-Cài EAS CLI và đăng nhập:
+### 5.1. EAS Preview — APK ký riêng, cài độc lập
 
-```powershell
-npm install -g eas-cli
-eas login
-eas build:configure
-```
-
-Lệnh `eas build:configure` liên kết app với EAS project và ghi `extra.eas.projectId` vào Expo config. Sau khi có projectId, ứng dụng mới đăng ký được Expo Push Token. Để Android thực sự nhận push qua Expo, cần cấu hình Firebase Cloud Messaging (FCM v1) cho project và tải Google Service Account key lên EAS bằng `eas credentials` theo hướng dẫn Expo. Backend cần chạy migration push-device trên database và có Internet outbound tới `https://exp.host`. Migration đã có trong nhánh `main`.
-
-Tạo APK cài thử:
+Tại thư mục mobile:
 
 ```powershell
-eas build --platform android --profile preview
+npx eas-cli login
+npx eas-cli init
+npx eas-cli build:configure
 ```
 
-Tạo bản phát hành Android App Bundle:
+Đăng nhập tài khoản Expo của nhóm, tạo/liên kết project. Kiểm tra projectId trong Expo config bằng `npx expo config --type public`. Nếu EAS yêu cầu cập nhật app config động, làm theo hướng dẫn CLI (app.config.js đọc app.json).
+
+Cấu hình biến môi trường EAS **preview** trên https://expo.dev/ → project → Environment variables, hoặc:
 
 ```powershell
-eas build --platform android --profile production
+npx eas-cli env:create --environment preview --name EXPO_PUBLIC_API_URL --value "https://your-domain.ngrok-free.dev/api" --visibility plaintext
 ```
 
-File APK/AAB được EAS cung cấp sau khi build hoàn tất; repo không chứa sẵn APK. Cần kiểm thử trên thiết bị thật trước khi phát hành.
+Đổi domain ví dụ thành URL ngrok thật. Nếu biến đã tồn tại, sửa trên Dashboard thay vì tạo lại. Đặt GOOGLE_MAPS_ANDROID_API_KEY trong môi trường preview nếu có; key Android Maps phải được giới hạn theo package và SHA-1 chứng chỉ ký APK (key được nhúng trong APK, không coi là bí mật server). File .env local bị gitignore nên không dựa vào việc nó được tải lên EAS. Không đưa JWT secret, SePay secret hay mật khẩu SQL vào app.
+
+```powershell
+npx eas-cli build --platform android --profile preview
+```
+
+Lần đầu, cho phép EAS tạo Android keystore riêng cho project nếu chưa có, lưu thông tin ký an toàn. Preview tạo APK, production tạo AAB dùng cho Play Store. APK preview chứa JS bundle, chạy không cần Expo Go, Metro hoặc PC chạy frontend. Vẫn cần Backend, SQL Server và ngrok online.
+
+Khi EAS build thành công, tải APK từ link build details, chuyển qua điện thoại và cài. Nếu chữ ký khác bản cũ, cần gỡ bản cũ trước khi cài (mất cấu hình local). Nếu URL mặc định chưa đúng, ở màn hình đăng nhập mở Cấu hình máy chủ → nhập URL HTTPS ngrok thật kết thúc /api. Địa chỉ đã lưu được ưu tiên hơn URL nhúng.
+
+### 5.2. Build demo local trên Windows (không cần EAS)
+
+Cần Android Studio, JDK 17, Android SDK đúng phiên bản Expo, ANDROID_HOME và JAVA_HOME. Tại mobile, đặt EXPO_PUBLIC_API_URL thật trong .env, cấu hình Maps nếu có:
+
+```powershell
+npm ci
+npm run typecheck
+npx expo prebuild --platform android --no-install
+cd android
+.\gradlew.bat :app:assembleRelease
+explorer .\app\build\outputs\apk\release
+```
+
+Bản Gradle release của template Expo mặc định dùng khóa debug khi chưa cấu hình signing riêng. Chỉ dùng cho demo nội bộ, không phát hành công khai; kiểm tra APK đã có chữ ký và chứa assets/index.android.bundle. APK EAS preview dùng khóa riêng là lựa chọn ưu tiên khi phân phối. Không commit thư mục android sinh tự động hay keystore.
+
+### 5.3. Push notification, Maps và kiểm thử trên thiết bị
+
+Push cần EAS project ID, Firebase FCM v1, Google Services config phù hợp và service account được cấu hình trong EAS credentials; xem https://docs.expo.dev/push-notifications/fcm-credentials/. Backend cần migration push-device và Internet outbound đến https://exp.host. Nếu chưa cấu hình, chỉ dùng thông báo trong app (polling), không coi push đã hoạt động.
+
+Kiểm thử APK thật: tắt Metro, chuyển điện thoại sang 4G/5G, nhập API HTTPS, đăng nhập Customer, xem xe/ảnh/trạm, đặt xe, thanh toán Sandbox qua IPN, kiểm tra thông báo và trạng thái đồng bộ với web. Maps native cần key đúng chữ ký; kiểm tra quyền GPS và bản đồ. Không dùng ADMIN/STAFF để đăng nhập app.
+
+Tạo AAB phát hành khi đã cấu hình đầy đủ môi trường production và signing:
+
+```powershell
+npx eas-cli build --platform android --profile production
+```
+
+Tài liệu chính thức: https://docs.expo.dev/build-reference/apk/ và https://docs.expo.dev/eas/environment-variables/usage/. Repo không chứa sẵn APK. Chỉ coi build thành công khi đã có artifact và đã kiểm thử trên thiết bị thật.
 
 ## 6. Migration backend cho push notification
 

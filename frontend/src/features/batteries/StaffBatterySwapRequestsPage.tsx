@@ -25,17 +25,17 @@ export function StaffBatterySwapRequestsPage(){
     const version=++request.current;
     if(!silent)setLoading(true);
     try{
-      const params=user?.stationId?{stationId:user.stationId}:{};
+      const params=user?.role==='STAFF'&&user.stationId?{stationId:user.stationId}:{};
       const [r,b]=await Promise.all([api.get('/batteries/reservations',{params}),api.get('/batteries',{params:{...params,status:'FULL'}})]);
       if(version!==request.current)return;
       setItems(Array.isArray(r.data)?r.data:r.data?.items??[]);
       setBatteries((Array.isArray(b.data)?b.data:b.data?.items??[]).filter((x:Battery)=>x.status==='FULL'&&!x.vehicleId));
       setError('');
-    }catch(e){setError(errorText(e));}
-    finally{if(!silent)setLoading(false);}
-  },[user?.stationId]);
+    }catch(e){if(version===request.current)setError(errorText(e));}
+    finally{if(version===request.current)setLoading(false);}
+  },[user?.role,user?.stationId]);
   useEffect(()=>{void load();return()=>{request.current+=1;};},[load]);
-  useLiveRefresh(()=>load(true),!confirmItem);
+  useLiveRefresh(()=>load(true),!confirmItem&&busy===null);
   async function redeem(item:Reservation){
     const replacementBatteryId=Number(selected[item.id]);
     if(!replacementBatteryId||busy!==null)return;

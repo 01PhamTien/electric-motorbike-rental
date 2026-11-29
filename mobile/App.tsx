@@ -7,20 +7,13 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import MapView, { Marker, Region } from 'react-native-maps';
 import * as Location from 'expo-location';
-import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import { WebView } from 'react-native-webview';
 import { api, ApiError, list, session } from './src/api';
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+// Expo Go on Android does not include remote notifications; load the native module only in a standalone/dev build.
+const isExpoGo=Constants.executionEnvironment==='storeClient';
 
 type User = { id:number; email:string; role:string; fullName:string; phone?:string|null; avatarUrl?:string|null };
 type Station = { id:number; name:string; address:string; latitude:string; longitude:string; phone?:string|null; isActive:boolean };
@@ -95,6 +88,16 @@ function VehiclePhoto({vehicle,base,large=false}:{vehicle:Vehicle;base:string;la
   const index=failure.key===key?failure.index:0;
   return urls[index]?<Image key={urls[index]} accessibilityLabel={'Ảnh '+(vehicle.model?.name||vehicle.code)} source={{uri:urls[index]}} resizeMode="contain" style={large?styles.detailImage:styles.vehicleImage} onError={()=>setFailure({key,index:index+1})}/>:<View style={large?styles.detailImagePlaceholder:styles.imagePlaceholder}><Text style={{fontSize:large?54:30}}>🛵</Text><Text style={styles.muted}>Chưa có ảnh</Text></View>;
 }
+function VehicleTile({vehicle,base,onPress,compact=false}:{vehicle:Vehicle;base:string;onPress:()=>void;compact?:boolean}){
+  return <Pressable accessibilityRole="button" accessibilityLabel={'Xem chi tiết '+(vehicle.model?.name||vehicle.code)} onPress={onPress} style={[styles.tile,compact&&styles.tileCompact]}>
+    <VehiclePhoto vehicle={vehicle} base={base} large/>
+    <View style={styles.tileBody}>
+      <View style={styles.rowBetween}><Text style={[styles.cardTitle,{flex:1}]} numberOfLines={2}>{vehicle.model?.brand} {vehicle.model?.name}</Text><StatusPill status={vehicle.status}/></View>
+      <Text style={styles.muted} numberOfLines={2}>📍 {vehicle.station?.name||'Chưa có trạm'} · {vehicle.code}</Text>
+      <View style={styles.rowBetween}><Text style={styles.price}>{money(vehicle.dailyRate)} <Text style={styles.muted}>/ ngày</Text></Text><Text style={styles.link}>Chi tiết →</Text></View>
+    </View>
+  </Pressable>;
+}
 function ScreenTitle({title,subtitle}:{title:string;subtitle?:string}) { return <View style={styles.titleWrap}><Text style={styles.screenTitle}>{title}</Text>{!!subtitle&&<Text style={styles.muted}>{subtitle}</Text>}</View>; }
 
 function Screen() {
@@ -105,7 +108,7 @@ function Screen() {
   const [apiBaseUrl,setApiBaseUrl]=useState(process.env.EXPO_PUBLIC_API_URL||'http://10.0.2.2:3000/api'),[apiConfigBusy,setApiConfigBusy]=useState(false);
   const [tab,setTab]=useState<Tab>('home'),[modal,setModal]=useState<ModalName>(null),[refreshKey,setRefreshKey]=useState(0);
   const [stations,setStations]=useState<Station[]>([]),[vehicles,setVehicles]=useState<Vehicle[]>([]),[bookings,setBookings]=useState<Booking[]>([]);
-  const [search,setSearch]=useState(''),[onlyAvailable,setOnlyAvailable]=useState(true);
+  const [search,setSearch]=useState(''),[onlyAvailable,setOnlyAvailable]=useState(true),[bookingFilter,setBookingFilter]=useState<'all'|'active'|'past'>('all');
   const [selectedVehicle,setSelectedVehicle]=useState<Vehicle|null>(null),[selectedBooking,setSelectedBooking]=useState<Booking|null>(null);
   const [selectedStationId,setSelectedStationId]=useState<number|null>(null),[acceptedBookingTerms,setAcceptedBookingTerms]=useState(false);
   const [vehicleReviews,setVehicleReviews]=useState<VehicleReview[]>([]),[vehicleReviewSummary,setVehicleReviewSummary]=useState<{total:number;averageRating:number|null}>({total:0,averageRating:null});
@@ -129,7 +132,7 @@ function Screen() {
 
   const refresh = useCallback(()=>setRefreshKey(value=>value+1),[]);
   const detailSequence=useRef(0);
-  const loadBookingDetail = useCallback(async (id:number,silent=false) => {
+  const loadBookingDetail = useCallback(async (id:number,silent=false,isCurrent=()=>true) => {
     if (!token) return;
     const request=++detailSequence.current;
     if(!silent){setBusy(true);setError('');}
@@ -141,7 +144,7 @@ function Screen() {
       api<{rating:number;comment:string|null}|null>('/bookings/'+id+'/review',token),
       api<BookingIssue[]>('/bookings/'+id+'/issues',token),
     ]);
-    if(request!==detailSequence.current)return;
+    if(request!==detailSequence.current||!isCurrent())return;
     if(results[0].status==='fulfilled'){setBookingDetail(results[0].value);setSelectedBooking(results[0].value);}
     else if(!silent)setError(errorText(results[0].reason));
     if(results[1].status==='fulfilled')setPaymentSummary(results[1].value);
@@ -222,7 +225,7 @@ function Screen() {
         ];
         if(tab==='home'||tab==='vehicles'||modal==='booking')jobs.push(api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token).then(v=>{if(active)setVehicles(list(v));}));
         if(tab==='home'||tab==='map')jobs.push(api<Station[]|{items:Station[]}>('/stations',token).then(v=>{if(active)setStations(old=>{const next=list(v).filter(x=>x.isActive!==false);return JSON.stringify(old)===JSON.stringify(next)?old:next;});}));
-        if(modal==='booking-detail'&&selectedBooking?.id)jobs.push(loadBookingDetail(selectedBooking.id,true));
+        if(modal==='booking-detail'&&selectedBooking?.id)jobs.push(loadBookingDetail(selectedBooking.id,true,()=>active));
         if(modal==='notifications')jobs.push(api<Notice[]>('/notifications',token).then(v=>{if(active)setNotifications(list(v));}));
         if(modal==='swap'){
           jobs.push(api<Reservation[]>('/batteries/reservations/my',token).then(v=>{if(active)setReservations(list(v));}));
@@ -252,15 +255,24 @@ function Screen() {
   },[token,tab,locationKey]);
 
   useEffect(()=>{
-    if(!token)return;
-    const received=Notifications.addNotificationReceivedListener(()=>setUnreadCount(value=>value+1));
-    const response=Notifications.addNotificationResponseReceivedListener(event=>{
-      const bookingId=Number(event.notification.request.content.data?.bookingId);
-      if(bookingId>0){const item=bookings.find(b=>b.id===bookingId)||({id:bookingId} as Booking);setSelectedBooking(item);setModal('booking-detail');void loadBookingDetail(bookingId);}
-      else setModal('notifications');
-    });
-    return()=>{received.remove();response.remove();};
-  },[token,bookings,loadBookingDetail]);
+    if(!token||isExpoGo)return;
+    let active=true;
+    let cleanup=()=>{};
+    void import('expo-notifications').then(Notifications=>{
+      if(!active)return;
+      Notifications.setNotificationHandler({
+        handleNotification:async()=>({shouldShowBanner:true,shouldShowList:true,shouldPlaySound:true,shouldSetBadge:false}),
+      });
+      const received=Notifications.addNotificationReceivedListener(()=>refresh());
+      const response=Notifications.addNotificationResponseReceivedListener(event=>{
+        const bookingId=Number(event.notification.request.content.data?.bookingId);
+        if(bookingId>0){setBookingDetail(null);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);setSelectedBooking({id:bookingId} as Booking);setModal('booking-detail');void loadBookingDetail(bookingId);}
+        else setModal('notifications');
+      });
+      cleanup=()=>{received.remove();response.remove();};
+    }).catch(()=>{});
+    return()=>{active=false;cleanup();};
+  },[token,refresh,loadBookingDetail]);
 
   const filteredVehicles=useMemo(()=>vehicles.filter(v=>{
     const text=[v.model?.brand,v.model?.name,v.code,v.licensePlate,v.station?.name].join(' ').toLowerCase();
@@ -312,6 +324,7 @@ function Screen() {
   }
 
   async function saveApiConfiguration(){
+    if(token){setError('Hãy đăng xuất trước khi đổi máy chủ để bảo vệ phiên đăng nhập.');return;}
     const saved=await persistApiBaseUrl();
     if(saved){setModal(null);setNotice('Đã lưu địa chỉ máy chủ API. Nếu vừa đổi backend, hãy đăng nhập lại.');}
   }
@@ -492,8 +505,8 @@ function Screen() {
     finally{setBusy(false);}
   }
   async function changePassword(){
+    if(!currentPassword||newPassword.length<8||newPassword.length>72){setError('Mật khẩu mới cần từ 8 đến 72 ký tự và phải nhập mật khẩu hiện tại.');return;}
     setBusy(true);setError('');
-    if(!currentPassword||newPassword.length<8){setError('Mật khẩu mới cần ít nhất 8 ký tự và phải nhập mật khẩu hiện tại.');return;}
     try{await api('/users/me/password',token,{currentPassword,newPassword},'PATCH');setCurrentPassword('');setNewPassword('');setModal(null);setNotice('Đã đổi mật khẩu.');}
     catch(e){setError(errorText(e));}
     finally{setBusy(false);}
@@ -501,7 +514,10 @@ function Screen() {
   async function enablePush(){
     setBusy(true);setError('');
     try{
+      if(isExpoGo)throw new Error('Expo Go không hỗ trợ thông báo đẩy. Thông báo trong ứng dụng vẫn tự cập nhật.');
       if(!Device.isDevice)throw new Error('Thông báo đẩy cần chạy trên điện thoại Android thật.');
+      const Notifications=await import('expo-notifications');
+      if(Platform.OS==='android')await Notifications.setNotificationChannelAsync('voltgo-updates',{name:'VoltGo',importance:Notifications.AndroidImportance.DEFAULT});
       const permission=await Notifications.getPermissionsAsync();
       const final=permission.status==='granted'?permission:await Notifications.requestPermissionsAsync();
       if(final.status!=='granted')throw new Error('Bạn chưa cấp quyền thông báo cho VoltGo.');
@@ -512,6 +528,14 @@ function Screen() {
       await session.savePushToken(push.data);setPushToken(push.data);setPushEnabled(true);setNotice('Đã bật thông báo đẩy cho VoltGo.');
     }catch(e){setError(errorText(e));}
     finally{setBusy(false);}
+  }
+
+  function closeModal(){
+    if(modal==='checkout'){
+      setCheckout(null);setModal('booking-detail');if(selectedBooking?.id)void loadBookingDetail(selectedBooking.id);refresh();return;
+    }
+    if(!busy)detailSequence.current+=1;
+    setModal(null);setCheckout(null);setError('');
   }
 
   function requestCurrentLocation(){setLocationKey(value=>value+1);}
@@ -546,27 +570,35 @@ function Screen() {
     {id:'vehicles',label:'Xe điện',icon:'⚡'},{id:'bookings',label:'Đơn thuê',icon:'▤'},
     {id:'profile',label:'Cá nhân',icon:'○'},
   ];
+  const currentTrip=bookings.find(b=>b.status==='RENTING')||bookings.find(b=>b.status==='CONFIRMED')||bookings.find(b=>b.status==='PENDING');
+  const currentBookings=bookings.filter(b=>bookingFilter==='all'||((bookingFilter==='active')===['PENDING','CONFIRMED','RENTING'].includes(b.status)));
   const defaultRegion:Region=location?{latitude:location.latitude,longitude:location.longitude,latitudeDelta:.035,longitudeDelta:.035}:
     {latitude:stations.length?Number(stations[0].latitude):16.0544,longitude:stations.length?Number(stations[0].longitude):108.2022,latitudeDelta:.08,longitudeDelta:.08};
 
 
   return <SafeAreaView style={styles.root}>
-    <View style={styles.header}><View><Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text><Text style={styles.headerSub}>DI CHUYỂN XANH MỖI NGÀY</Text></View><Pressable style={styles.bell} onPress={()=>void openNotifications()}><Text style={styles.bellText}>🔔</Text>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>9?'9+':unreadCount}</Text>}</Pressable></View>
+    <View style={styles.header}><View><Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text><Text style={styles.headerSub}>DI CHUYỂN XANH MỖI NGÀY</Text></View><Pressable style={styles.bell} onPress={()=>void openNotifications()}><Text style={styles.bellText}>🔔</Text>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>99?'99+':unreadCount}</Text>}</Pressable></View>
     {!!notice&&<Pressable onPress={()=>setNotice('')} style={styles.notice}><Text style={styles.noticeText}>{notice}  ×</Text></Pressable>}
     {!!error&&<Pressable onPress={()=>setError('')} style={styles.errorBanner}><Text style={styles.error}>{error}  ×</Text></Pressable>}
     <ScrollView style={styles.flex} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={busy} onRefresh={refresh} tintColor="#087d58"/>}>
       {tab==='home'&&<View style={styles.gap}>
         <View style={styles.hero}><Text style={styles.eyebrow}>VOLTGO · ĐÀ NẴNG</Text><Text style={styles.heroText}>Xin chào, {user.fullName.split(" ").slice(-1)[0]}!</Text><Text style={styles.heroTitle}>Đi xa hơn.{'\n'}Xanh hơn mỗi ngày.</Text><Text style={styles.heroText}>Thuê xe điện linh hoạt, nhận xe tại trạm gần bạn.</Text><ActionButton title="Khám phá xe điện  →" onPress={()=>setTab('vehicles')}/></View>
+        {currentTrip&&<Pressable accessibilityRole="button" style={styles.tripCard} onPress={()=>void openBooking(currentTrip)}>
+          <View style={styles.rowBetween}><Text style={styles.eyebrow}>CHUYẾN ĐI CỦA BẠN</Text><StatusPill status={currentTrip.status}/></View>
+          <Text style={styles.cardTitle}>{currentTrip.vehicle?.model?.brand} {currentTrip.vehicle?.model?.name} · #{currentTrip.id}</Text>
+          <Text style={styles.muted}>Nhận {dateText(currentTrip.pickupAt)} · Trả {dateText(currentTrip.returnAt)}</Text>
+          <Text style={styles.link}>Theo dõi đơn thuê →</Text>
+        </Pressable>}
         <View style={styles.quickGrid}>
           <Pressable style={styles.quickCard} onPress={()=>setTab('map')}><Text style={styles.quickIcon}>⌖</Text><Text style={styles.cardTitle}>Trạm gần bạn</Text><Text style={styles.muted}>Tìm điểm nhận xe</Text></Pressable>
           <Pressable style={styles.quickCard} onPress={()=>void openSwap()}><Text style={styles.quickIcon}>↻</Text><Text style={styles.cardTitle}>Đổi pin</Text><Text style={styles.muted}>Giữ lượt tại trạm</Text></Pressable>
           <Pressable style={styles.quickCard} onPress={()=>void openNotifications()}><Text style={styles.quickIcon}>🔔</Text>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>99?"99+":unreadCount}</Text>}<Text style={styles.cardTitle}>Thông báo</Text><Text style={styles.muted}>{unreadCount} chưa đọc</Text></Pressable>
         </View>
         <View style={styles.rowBetween}><ScreenTitle title="Xe nổi bật" subtitle="Xe đang sẵn sàng cho thuê"/><Pressable onPress={()=>setTab('vehicles')}><Text style={styles.link}>Xem tất cả</Text></Pressable></View>
-        {vehicles.filter(v=>v.status==='ACTIVE').slice(0,4).map(v=><Pressable key={v.id} style={styles.vehicleCard} onPress={()=>openVehicle(v)}>
-          <VehiclePhoto vehicle={v} base={apiBaseUrl}/>
-          <View style={styles.vehicleInfo}><Text style={styles.cardTitle}>{v.model?.brand} {v.model?.name}</Text><Text style={styles.muted}>{v.station?.name||'Chưa có trạm'}</Text><Text style={styles.price}>{money(v.dailyRate)} <Text style={styles.muted}>/ ngày</Text></Text></View><StatusPill status={v.status}/>
-        </Pressable>)}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tileRow}>
+          {vehicles.filter(v=>v.status==='ACTIVE').slice(0,6).map(v=><VehicleTile key={v.id} vehicle={v} base={apiBaseUrl} compact onPress={()=>void openVehicle(v)}/>)}
+        </ScrollView>
+        {!busy&&!vehicles.some(v=>v.status==='ACTIVE')&&<Text style={styles.empty}>Hiện chưa có xe sẵn sàng.</Text>}
         <ScreenTitle title="Trạm xe" subtitle="Các điểm nhận và trả xe VoltGo"/>
         {stations.slice(0,3).map(st=><Pressable key={st.id} style={styles.stationCard} onPress={()=>openDirections(st)}><Text style={styles.cardTitle}>{st.name}</Text><Text style={styles.muted}>{st.address}</Text><Text style={styles.link}>Chỉ đường ↗</Text></Pressable>)}
       </View>}
@@ -585,22 +617,21 @@ function Screen() {
         <ScreenTitle title="Chọn xe điện" subtitle="Tìm xe phù hợp với hành trình của bạn"/>
         <TextInput style={styles.input} value={search} onChangeText={setSearch} placeholder="Tìm theo tên xe, mã xe hoặc trạm..."/>
         <Pressable style={styles.filterToggle} onPress={()=>setOnlyAvailable(v=>!v)}><Text style={styles.filterText}>{onlyAvailable?'✓':'○'}  Chỉ hiển thị xe sẵn sàng</Text></Pressable>
-        {filteredVehicles.map(v=><Pressable key={v.id} style={styles.vehicleCard} onPress={()=>openVehicle(v)}>
-          <VehiclePhoto vehicle={v} base={apiBaseUrl}/>
-          <View style={styles.vehicleInfo}><Text style={styles.cardTitle}>{v.model?.brand} {v.model?.name}</Text><Text style={styles.muted}>{v.code} · {v.station?.name||'Chưa có trạm'}</Text><Text style={styles.price}>{money(v.dailyRate)} <Text style={styles.muted}>/ ngày</Text></Text></View><StatusPill status={v.status}/>
-        </Pressable>)}
+        <Text style={styles.muted}>{filteredVehicles.length} xe phù hợp</Text>
+        {filteredVehicles.map(v=><VehicleTile key={v.id} vehicle={v} base={apiBaseUrl} onPress={()=>void openVehicle(v)}/>)}
         {!busy&&filteredVehicles.length===0&&<Text style={styles.empty}>Không tìm thấy xe phù hợp.</Text>}
       </View>}
 
       {tab==='bookings'&&<View style={styles.gap}>
         <ScreenTitle title="Đơn thuê của tôi" subtitle="Theo dõi lịch thuê và thanh toán"/>
-        {bookings.map(b=><Pressable key={b.id} style={styles.bookingCard} onPress={()=>void openBooking(b)}>
+        <View style={styles.filterRow}>{([{key:"all",label:"Tất cả"},{key:"active",label:"Đang diễn ra"},{key:"past",label:"Lịch sử"}] as const).map(item=><Pressable accessibilityRole="button" key={item.key} onPress={()=>setBookingFilter(item.key)} style={[styles.filterChip,bookingFilter===item.key&&styles.filterChipActive]}><Text style={[styles.filterChipText,bookingFilter===item.key&&styles.filterChipTextActive]}>{item.label}</Text></Pressable>)}</View>
+        {currentBookings.map(b=><Pressable key={b.id} style={styles.bookingCard} onPress={()=>void openBooking(b)}>
           <View style={styles.rowBetween}><Text style={styles.cardTitle}>Đơn thuê #{b.id}</Text><StatusPill status={b.status}/></View>
           <Text style={styles.bodyText}>{b.vehicle?.model?.brand} {b.vehicle?.model?.name} · {b.vehicle?.code}</Text>
           <Text style={styles.muted}>Nhận: {dateText(b.pickupAt)}</Text><Text style={styles.muted}>Trả: {dateText(b.returnAt)}</Text>
           <View style={styles.rowBetween}><Text style={styles.price}>{money(b.rentalAmount)}</Text><Text style={styles.link}>Chi tiết →</Text></View>
         </Pressable>)}
-        {!busy&&bookings.length===0&&<Text style={styles.empty}>Bạn chưa có đơn thuê nào.</Text>}
+        {!busy&&currentBookings.length===0&&<Text style={styles.empty}>Không có đơn thuê trong mục này.</Text>}
       </View>}
 
       {tab==='profile'&&<View style={styles.gap}>
@@ -608,9 +639,9 @@ function Screen() {
         <Panel><Text style={styles.profileAvatar}>{(user.fullName||'V').slice(0,1).toUpperCase()}</Text><Text style={styles.profileName}>{user.fullName}</Text><Text style={styles.muted}>{user.email}</Text><Text style={styles.muted}>{user.phone||'Chưa cập nhật số điện thoại'}</Text></Panel>
         <ActionButton title="Chỉnh sửa hồ sơ" secondary onPress={()=>setModal('profile-edit')}/>
         <ActionButton title="Đổi mật khẩu" secondary onPress={()=>setModal('password')}/>
-        <ActionButton title="Cấu hình máy chủ API" secondary onPress={()=>setModal('server')}/>
+        <Text style={styles.muted}>Máy chủ: {apiBaseUrl}. Để thay đổi máy chủ, hãy đăng xuất và mở cấu hình trên màn hình đăng nhập.</Text>
         <ActionButton title="Thông báo của tôi" secondary onPress={()=>void openNotifications()}/>
-        <ActionButton title={pushEnabled?'Đã bật thông báo đẩy':'Bật thông báo đẩy trên điện thoại'} secondary onPress={()=>void enablePush()} disabled={pushEnabled||busy}/>
+        <ActionButton title={isExpoGo?"Thông báo trong ứng dụng đang hoạt động":pushEnabled?'Đã bật thông báo đẩy':'Bật thông báo đẩy trên điện thoại'} secondary onPress={()=>void enablePush()} disabled={isExpoGo||pushEnabled||busy}/>
         <ActionButton title="Giữ pin / Đổi pin" secondary onPress={()=>void openSwap()}/>
         <ActionButton title="Đăng xuất" onPress={()=>void logout()}/>
         <Text style={styles.smallCenter}>VoltGo Mobile · Dành cho khách hàng</Text>
@@ -618,9 +649,9 @@ function Screen() {
     </ScrollView>
     <View style={styles.bottomNav}>{tabs.map(item=><Pressable key={item.id} onPress={()=>{setTab(item.id);setModal(null);}} style={styles.navItem} accessibilityRole="tab" accessibilityState={{selected:tab===item.id}}><View style={[styles.navIconWrap,tab===item.id&&styles.navIconWrapActive]}><Text style={[styles.navIcon,tab===item.id&&styles.navActive]}>{item.icon}</Text></View><Text style={[styles.navLabel,tab===item.id&&styles.navActive]}>{item.label}</Text></Pressable>)}</View>
 
-    <Modal visible={modal!==null} animationType="slide" onRequestClose={()=>{setModal(null);setCheckout(null);}}>
+    <Modal visible={modal!==null} animationType="slide" onRequestClose={closeModal}>
       <SafeAreaView style={styles.modalRoot}>
-        <View style={styles.modalHeader}><Pressable onPress={()=>{setModal(null);setCheckout(null);}}><Text style={styles.link}>← Đóng</Text></Pressable><Text style={styles.modalHeading}>
+        <View style={styles.modalHeader}><Pressable onPress={closeModal}><Text style={styles.link}>← Đóng</Text></Pressable><Text style={styles.modalHeading}>
           {modal==='vehicle'?'Chi tiết xe':modal==='booking'?'Đặt thuê xe':modal==='booking-detail'?'Chi tiết đơn thuê':modal==='checkout'?'Thanh toán SePay':modal==='swap'?'Đổi pin':modal==='notifications'?'Thông báo':modal==='issue'?'Báo cáo sự cố':modal==='review'?'Đánh giá xe':modal==='profile-edit'?'Chỉnh sửa hồ sơ':modal==='password'?'Đổi mật khẩu':'Cấu hình máy chủ'}
         </Text><View style={{width:42}}/></View>
         {!!error&&<Text style={styles.error}>{error}</Text>}
@@ -738,7 +769,7 @@ function Screen() {
 
         {modal==='notifications'&&<ScrollView contentContainerStyle={styles.modalBody}>
           <View style={styles.rowBetween}><Text style={styles.sectionTitle}>Thông báo của bạn</Text><Pressable onPress={()=>void markAllNotificationsRead()}><Text style={styles.link}>Đọc tất cả</Text></Pressable></View>
-          {notifications.map(n=><Pressable key={n.id} onPress={()=>{void markNotificationRead(n);if(n.relatedBookingId){const b=bookings.find(x=>x.id===n.relatedBookingId)||({id:n.relatedBookingId} as Booking);setSelectedBooking(b);setModal('booking-detail');void loadBookingDetail(n.relatedBookingId);}}} style={[styles.noticeCard,!n.readAt&&styles.unreadCard]}><Text style={styles.cardTitle}>{n.title}</Text><Text>{n.message}</Text><Text style={styles.muted}>{dateText(n.createdAt)}</Text></Pressable>)}
+          {notifications.map(n=><Pressable key={n.id} onPress={()=>{void markNotificationRead(n);if(n.relatedBookingId){const b=bookings.find(x=>x.id===n.relatedBookingId)||({id:n.relatedBookingId} as Booking);void openBooking(b);}}} style={[styles.noticeCard,!n.readAt&&styles.unreadCard]}><Text style={styles.cardTitle}>{n.title}</Text><Text>{n.message}</Text><Text style={styles.muted}>{dateText(n.createdAt)}</Text></Pressable>)}
           {!notifications.length&&<Text style={styles.empty}>Chưa có thông báo.</Text>}
         </ScrollView>}
 
@@ -782,6 +813,7 @@ function Screen() {
 export default function App(){return <SafeAreaProvider><Screen/></SafeAreaProvider>;}
 
 const styles=StyleSheet.create({
+  tile:{backgroundColor:'#fff',borderRadius:22,overflow:'hidden',borderWidth:1,borderColor:'#e1e9e4'},tileCompact:{width:264},tileRow:{gap:12,paddingVertical:4},tileBody:{padding:15,gap:9},tripCard:{backgroundColor:'#fff',borderWidth:1,borderColor:'#c6e2d2',borderRadius:20,padding:16,gap:9},filterRow:{flexDirection:'row',flexWrap:'wrap',gap:8},filterChip:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e1'},filterChipActive:{backgroundColor:'#087d58',borderColor:'#087d58'},filterChipText:{fontSize:13,color:'#435e52',fontWeight:'600'},filterChipTextActive:{color:'#fff'},
   syncText:{fontSize:12,color:'#087d58',fontWeight:'600',paddingVertical:4},navIconWrap:{paddingHorizontal:15,paddingVertical:5,borderRadius:15},navIconWrapActive:{backgroundColor:'#e0f2e9'},
   root:{flex:1,backgroundColor:'#f3f6f4'},flex:{flex:1},center:{flex:1,justifyContent:'center',alignItems:'center'},
   header:{paddingHorizontal:20,paddingVertical:12,backgroundColor:'#fff',flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderBottomColor:'#e6eee8'},
@@ -800,7 +832,7 @@ const styles=StyleSheet.create({
   button:{backgroundColor:'#087d58',borderRadius:13,padding:14,alignItems:'center',justifyContent:'center',minHeight:48},buttonText:{fontSize:15,fontWeight:'700',color:'#fff'},buttonSecondary:{backgroundColor:'#e8f4ec',borderWidth:1,borderColor:'#d2e8d9'},buttonSecondaryText:{color:'#087d58'},disabled:{opacity:.5},
   error:{color:'#a72e39',backgroundColor:'#fff0f1',padding:11,borderRadius:10,fontSize:13},notice:{backgroundColor:'#e9f7ed',padding:10},noticeText:{color:'#087d58',fontSize:12,fontWeight:'700'},errorBanner:{paddingHorizontal:12,paddingTop:8},successText:{color:'#087d58',fontWeight:'800'},
   modalRoot:{flex:1,backgroundColor:'#f5faf7'},modalHeader:{height:56,backgroundColor:'#fff',paddingHorizontal:18,flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderColor:'#e5eee8'},modalHeading:{fontSize:15,fontWeight:'900',color:'#193e30'},modalBody:{padding:18,paddingBottom:40,gap:15},
-  detailImage:{width:'100%',height:210,borderRadius:18,backgroundColor:'#e8f0ea'},detailImagePlaceholder:{height:190,borderRadius:18,backgroundColor:'#e5f3e9',alignItems:'center',justifyContent:'center'},
+  detailImage:{width:'100%',height:184,borderRadius:0,backgroundColor:'#e8f0ea'},detailImagePlaceholder:{height:184,borderRadius:0,backgroundColor:'#e5f3e9',alignItems:'center',justifyContent:'center'},
   choice:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:13,borderRadius:12},choiceActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},choiceTitle:{fontWeight:'700',color:'#254637'},
   stationChoices:{flexDirection:'row',gap:8,paddingVertical:2},stationChoice:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:12,borderRadius:12,gap:4},stationChoiceActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},stationChoiceText:{fontWeight:'800',fontSize:12,color:'#254637'},stationChoiceMeta:{fontSize:10,color:'#71847a'},
   vehicleOption:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:12,borderRadius:12,gap:4},vehicleOptionActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},

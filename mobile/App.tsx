@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, FlatList, Image, Linking, Modal, Platform, Pressable,
+  ActivityIndicator, Alert, AppState, FlatList, Image, Linking, Modal, Platform, Pressable,
   RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -77,11 +77,29 @@ function Field({label,value,onChangeText,placeholder,secureTextEntry=false,multi
   return <View style={styles.fieldWrap}><Text style={styles.fieldLabel}>{label}</Text><TextInput style={[styles.input,multiline&&styles.multiline]} value={value} onChangeText={onChangeText} placeholder={placeholder||label} secureTextEntry={secureTextEntry} multiline={multiline} keyboardType={keyboardType} autoCapitalize={autoCapitalize||(keyboardType==='email-address'||secureTextEntry?'none':'sentences')} autoCorrect={autoCorrect??(!secureTextEntry&&keyboardType!=='email-address'&&autoCapitalize!=='none')} /></View>;
 }
 function Panel({children}:{children:React.ReactNode}) { return <View style={styles.panel}>{children}</View>; }
-function StatusPill({status}:{status:string}) { return <Text style={styles.status}>{statusLabel[status]||status}</Text>; }
+function StatusPill({status}:{status:string}) {
+  const waiting=['PENDING','RESERVED','CONFIRMED'].includes(status);
+  const inactive=['CANCELLED','EXPIRED','MAINTENANCE','INACTIVE'].includes(status);
+  return <Text style={[styles.status,waiting&&{backgroundColor:'#fff3d6',color:'#855500'},inactive&&{backgroundColor:'#fbe8e9',color:'#a32f41'}]}>{statusLabel[status]||status}</Text>;
+}
+function VehiclePhoto({vehicle,base,large=false}:{vehicle:Vehicle;base:string;large?:boolean}){
+  const urls=useMemo(()=>Array.from(new Set([...(vehicle.images||[]).map(x=>x.imageUrl),vehicle.model?.imageUrl].filter((v):v is string=>Boolean(v)).map(v=>{
+    const value=v.trim();
+    const origin=base.trim().replace(/\/api\/?$/,'');
+    if(/^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(?::\d+)?\/(api\/vehicle-models\/images\/|images\/vehicle-models\/)/i.test(value))return value.replace(/^https?:\/\/[^/]+/i,origin);
+    if(/^\/(api\/vehicle-models\/images\/|images\/vehicle-models\/)/i.test(value))return origin+value;
+    return /^https?:\/\/[^\s]+$/i.test(value)?value:'';
+  }).filter(Boolean))),[vehicle,base]);
+  const key=urls.join('|');
+  const [failure,setFailure]=useState({key:'',index:0});
+  const index=failure.key===key?failure.index:0;
+  return urls[index]?<Image key={urls[index]} accessibilityLabel={'Ảnh '+(vehicle.model?.name||vehicle.code)} source={{uri:urls[index]}} resizeMode="contain" style={large?styles.detailImage:styles.vehicleImage} onError={()=>setFailure({key,index:index+1})}/>:<View style={large?styles.detailImagePlaceholder:styles.imagePlaceholder}><Text style={{fontSize:large?54:30}}>🛵</Text><Text style={styles.muted}>Chưa có ảnh</Text></View>;
+}
 function ScreenTitle({title,subtitle}:{title:string;subtitle?:string}) { return <View style={styles.titleWrap}><Text style={styles.screenTitle}>{title}</Text>{!!subtitle&&<Text style={styles.muted}>{subtitle}</Text>}</View>; }
 
 function Screen() {
   const [ready,setReady]=useState(false),[token,setToken]=useState(''),[user,setUser]=useState<User|null>(null);
+  const [showServer,setShowServer]=useState(false);
   const [isRegister,setIsRegister]=useState(false),[authName,setAuthName]=useState(''),[authPhone,setAuthPhone]=useState('');
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [apiBaseUrl,setApiBaseUrl]=useState(process.env.EXPO_PUBLIC_API_URL||'http://10.0.2.2:3000/api'),[apiConfigBusy,setApiConfigBusy]=useState(false);
@@ -110,9 +128,11 @@ function Screen() {
   const [pushEnabled,setPushEnabled]=useState(false),[pushToken,setPushToken]=useState(''),[locationKey,setLocationKey]=useState(0);
 
   const refresh = useCallback(()=>setRefreshKey(value=>value+1),[]);
-  const loadBookingDetail = useCallback(async (id:number) => {
+  const detailSequence=useRef(0);
+  const loadBookingDetail = useCallback(async (id:number,silent=false) => {
     if (!token) return;
-    setBusy(true);setError('');
+    const request=++detailSequence.current;
+    if(!silent){setBusy(true);setError('');}
     const results=await Promise.allSettled([
       api<Booking>('/bookings/'+id,token),
       api<PaymentSummary>('/bookings/'+id+'/payments/summary',token),
@@ -121,14 +141,15 @@ function Screen() {
       api<{rating:number;comment:string|null}|null>('/bookings/'+id+'/review',token),
       api<BookingIssue[]>('/bookings/'+id+'/issues',token),
     ]);
+    if(request!==detailSequence.current)return;
     if(results[0].status==='fulfilled'){setBookingDetail(results[0].value);setSelectedBooking(results[0].value);}
-    else setError(errorText(results[0].reason));
+    else if(!silent)setError(errorText(results[0].reason));
     if(results[1].status==='fulfilled')setPaymentSummary(results[1].value);
     if(results[2].status==='fulfilled')setPayments(list(results[2].value));
     if(results[3].status==='fulfilled')setHistory(list(results[3].value));
     if(results[4].status==='fulfilled')setExistingReview(results[4].value);
     if(results[5].status==='fulfilled')setIssues(list(results[5].value));
-    setBusy(false);
+    if(!silent)setBusy(false);
   },[token]);
 
   useEffect(()=>{
@@ -186,6 +207,35 @@ function Screen() {
     void api<number>('/notifications/unread-count',token).then(v=>{if(active)setUnreadCount(Number(v||0));}).catch(()=>{});
     return()=>{active=false;};
   },[token,refreshKey]);
+
+  // Quiet polling only while the app is foregrounded, and never interrupt a form or checkout.
+  useEffect(()=>{
+    if(!token||busy)return;
+    let active=true,running=false;
+    const tick=async()=>{
+      if(!active||running||AppState.currentState!=='active')return;
+      running=true;
+      try{
+        const jobs:Promise<unknown>[]=[
+          api<number>('/notifications/unread-count',token).then(v=>{if(active)setUnreadCount(Number(v||0));}),
+          api<Booking[]|{items:Booking[]}>('/bookings/my',token).then(v=>{if(active)setBookings(list(v));}),
+        ];
+        if(tab==='home'||tab==='vehicles'||modal==='booking')jobs.push(api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token).then(v=>{if(active)setVehicles(list(v));}));
+        if(tab==='home'||tab==='map')jobs.push(api<Station[]|{items:Station[]}>('/stations',token).then(v=>{if(active)setStations(old=>{const next=list(v).filter(x=>x.isActive!==false);return JSON.stringify(old)===JSON.stringify(next)?old:next;});}));
+        if(modal==='booking-detail'&&selectedBooking?.id)jobs.push(loadBookingDetail(selectedBooking.id,true));
+        if(modal==='notifications')jobs.push(api<Notice[]>('/notifications',token).then(v=>{if(active)setNotifications(list(v));}));
+        if(modal==='swap'){
+          jobs.push(api<Reservation[]>('/batteries/reservations/my',token).then(v=>{if(active)setReservations(list(v));}));
+          jobs.push(api<Array<{stationId:number;availableBatteryCount:number}>>('/battery-swap/availability').then(v=>{if(active)setBatteryAvailability(Object.fromEntries(list(v).map(x=>[x.stationId,x.availableBatteryCount])));}));
+        }
+        await Promise.allSettled(jobs);
+      }finally{running=false;}
+    };
+    const timer=setInterval(()=>void tick(),12000);
+    const subscription=AppState.addEventListener('change',state=>{if(state==='active')void tick();});
+    return()=>{active=false;clearInterval(timer);subscription.remove();};
+  },[token,busy,tab,modal,selectedBooking?.id,loadBookingDetail]);
+  useEffect(()=>{if(!token)detailSequence.current+=1;},[token]);
 
   useEffect(()=>{
     if(!token||tab!=='map')return;
@@ -294,6 +344,7 @@ function Screen() {
     const registeredPush=pushToken||await session.getPushToken();
     let pushUnregistered=!registeredPush;
     if(token&&registeredPush){try{await api('/notifications/devices/unregister',token,{expoPushToken:registeredPush});pushUnregistered=true;}catch{pushUnregistered=false;}}
+    detailSequence.current+=1;setBookingDetail(null);setSelectedBooking(null);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);setReservations([]);setSelectedVehicle(null);setCheckout(null);setTab('home');
     await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setModal(null);setNotice('');
   }
 
@@ -475,9 +526,10 @@ function Screen() {
     <Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text>
     <Text style={styles.authTitle}>{isRegister?'Tạo tài khoản':'Chào mừng trở lại'}</Text>
     <Text style={styles.muted}>Di chuyển xanh, khám phá tự do.</Text>
-    <Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api" autoCapitalize="none"/>
+    <Pressable onPress={()=>setShowServer(v=>!v)}><Text style={styles.link}>{showServer?"Ẩn cấu hình máy chủ":"Cấu hình máy chủ  ⚙"}</Text></Pressable>
+    {showServer&&<><Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api" autoCapitalize="none"/>
     <ActionButton title={apiConfigBusy?'Đang lưu...':'Lưu địa chỉ máy chủ'} secondary onPress={()=>void saveApiConfiguration()} disabled={apiConfigBusy}/>
-    <Text style={styles.smallCenter}>Máy ảo Android mặc định dùng 10.0.2.2. Điện thoại thật cần IP LAN của máy chủ hoặc địa chỉ HTTPS công khai.</Text>
+    <Text style={styles.smallCenter}>Máy ảo Android mặc định dùng 10.0.2.2. Điện thoại thật cần IP LAN của máy chủ hoặc địa chỉ HTTPS công khai.</Text></>}
     {isRegister&&<Field label="Họ và tên" value={authName} onChangeText={setAuthName} placeholder="Nguyễn Văn A"/>}
     <Field label="Email" value={email} onChangeText={setEmail} placeholder="ban@example.com" keyboardType="email-address"/>
     {isRegister&&<Field label="Số điện thoại" value={authPhone} onChangeText={setAuthPhone} placeholder="09..." keyboardType="phone-pad"/>}
@@ -496,23 +548,23 @@ function Screen() {
   ];
   const defaultRegion:Region=location?{latitude:location.latitude,longitude:location.longitude,latitudeDelta:.035,longitudeDelta:.035}:
     {latitude:stations.length?Number(stations[0].latitude):16.0544,longitude:stations.length?Number(stations[0].longitude):108.2022,latitudeDelta:.08,longitudeDelta:.08};
-  const vehicleImage=(vehicle:Vehicle)=>vehicle.images?.[0]?.imageUrl||vehicle.model?.imageUrl||undefined;
+
 
   return <SafeAreaView style={styles.root}>
-    <View style={styles.header}><View><Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text><Text style={styles.headerSub}>DI CHUYỂN XANH MỖI NGÀY</Text></View><Pressable style={styles.bell} onPress={()=>void openNotifications()}><Text style={styles.bellText}>♧</Text>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>9?'9+':unreadCount}</Text>}</Pressable></View>
+    <View style={styles.header}><View><Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text><Text style={styles.headerSub}>DI CHUYỂN XANH MỖI NGÀY</Text></View><Pressable style={styles.bell} onPress={()=>void openNotifications()}><Text style={styles.bellText}>🔔</Text>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>9?'9+':unreadCount}</Text>}</Pressable></View>
     {!!notice&&<Pressable onPress={()=>setNotice('')} style={styles.notice}><Text style={styles.noticeText}>{notice}  ×</Text></Pressable>}
     {!!error&&<Pressable onPress={()=>setError('')} style={styles.errorBanner}><Text style={styles.error}>{error}  ×</Text></Pressable>}
     <ScrollView style={styles.flex} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={busy} onRefresh={refresh} tintColor="#087d58"/>}>
       {tab==='home'&&<View style={styles.gap}>
-        <View style={styles.hero}><Text style={styles.eyebrow}>VOLTGO · ĐÀ NẴNG</Text><Text style={styles.heroTitle}>Đi xa hơn.{'\n'}Xanh hơn mỗi ngày.</Text><Text style={styles.heroText}>Chọn chiếc xe phù hợp và bắt đầu hành trình của bạn.</Text><ActionButton title="Khám phá xe điện  →" onPress={()=>setTab('vehicles')}/></View>
+        <View style={styles.hero}><Text style={styles.eyebrow}>VOLTGO · ĐÀ NẴNG</Text><Text style={styles.heroText}>Xin chào, {user.fullName.split(" ").slice(-1)[0]}!</Text><Text style={styles.heroTitle}>Đi xa hơn.{'\n'}Xanh hơn mỗi ngày.</Text><Text style={styles.heroText}>Thuê xe điện linh hoạt, nhận xe tại trạm gần bạn.</Text><ActionButton title="Khám phá xe điện  →" onPress={()=>setTab('vehicles')}/></View>
         <View style={styles.quickGrid}>
           <Pressable style={styles.quickCard} onPress={()=>setTab('map')}><Text style={styles.quickIcon}>⌖</Text><Text style={styles.cardTitle}>Trạm gần bạn</Text><Text style={styles.muted}>Tìm điểm nhận xe</Text></Pressable>
           <Pressable style={styles.quickCard} onPress={()=>void openSwap()}><Text style={styles.quickIcon}>↻</Text><Text style={styles.cardTitle}>Đổi pin</Text><Text style={styles.muted}>Giữ lượt tại trạm</Text></Pressable>
-          <Pressable style={styles.quickCard} onPress={()=>void openNotifications()}><Text style={styles.quickIcon}>♧</Text><Text style={styles.cardTitle}>Thông báo</Text><Text style={styles.muted}>{unreadCount} chưa đọc</Text></Pressable>
+          <Pressable style={styles.quickCard} onPress={()=>void openNotifications()}><Text style={styles.quickIcon}>🔔</Text>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>99?"99+":unreadCount}</Text>}<Text style={styles.cardTitle}>Thông báo</Text><Text style={styles.muted}>{unreadCount} chưa đọc</Text></Pressable>
         </View>
         <View style={styles.rowBetween}><ScreenTitle title="Xe nổi bật" subtitle="Xe đang sẵn sàng cho thuê"/><Pressable onPress={()=>setTab('vehicles')}><Text style={styles.link}>Xem tất cả</Text></Pressable></View>
         {vehicles.filter(v=>v.status==='ACTIVE').slice(0,4).map(v=><Pressable key={v.id} style={styles.vehicleCard} onPress={()=>openVehicle(v)}>
-          {vehicleImage(v)?<Image source={{uri:vehicleImage(v)}} style={styles.vehicleImage}/>:<View style={styles.imagePlaceholder}><Text style={styles.quickIcon}>⚡</Text></View>}
+          <VehiclePhoto vehicle={v} base={apiBaseUrl}/>
           <View style={styles.vehicleInfo}><Text style={styles.cardTitle}>{v.model?.brand} {v.model?.name}</Text><Text style={styles.muted}>{v.station?.name||'Chưa có trạm'}</Text><Text style={styles.price}>{money(v.dailyRate)} <Text style={styles.muted}>/ ngày</Text></Text></View><StatusPill status={v.status}/>
         </Pressable>)}
         <ScreenTitle title="Trạm xe" subtitle="Các điểm nhận và trả xe VoltGo"/>
@@ -534,7 +586,7 @@ function Screen() {
         <TextInput style={styles.input} value={search} onChangeText={setSearch} placeholder="Tìm theo tên xe, mã xe hoặc trạm..."/>
         <Pressable style={styles.filterToggle} onPress={()=>setOnlyAvailable(v=>!v)}><Text style={styles.filterText}>{onlyAvailable?'✓':'○'}  Chỉ hiển thị xe sẵn sàng</Text></Pressable>
         {filteredVehicles.map(v=><Pressable key={v.id} style={styles.vehicleCard} onPress={()=>openVehicle(v)}>
-          {vehicleImage(v)?<Image source={{uri:vehicleImage(v)}} style={styles.vehicleImage}/>:<View style={styles.imagePlaceholder}><Text style={styles.quickIcon}>⚡</Text></View>}
+          <VehiclePhoto vehicle={v} base={apiBaseUrl}/>
           <View style={styles.vehicleInfo}><Text style={styles.cardTitle}>{v.model?.brand} {v.model?.name}</Text><Text style={styles.muted}>{v.code} · {v.station?.name||'Chưa có trạm'}</Text><Text style={styles.price}>{money(v.dailyRate)} <Text style={styles.muted}>/ ngày</Text></Text></View><StatusPill status={v.status}/>
         </Pressable>)}
         {!busy&&filteredVehicles.length===0&&<Text style={styles.empty}>Không tìm thấy xe phù hợp.</Text>}
@@ -564,7 +616,7 @@ function Screen() {
         <Text style={styles.smallCenter}>VoltGo Mobile · Dành cho khách hàng</Text>
       </View>}
     </ScrollView>
-    <View style={styles.bottomNav}>{tabs.map(item=><Pressable key={item.id} onPress={()=>{setTab(item.id);setModal(null);}} style={styles.navItem}><Text style={[styles.navIcon,tab===item.id&&styles.navActive]}>{item.icon}</Text><Text style={[styles.navLabel,tab===item.id&&styles.navActive]}>{item.label}</Text></Pressable>)}</View>
+    <View style={styles.bottomNav}>{tabs.map(item=><Pressable key={item.id} onPress={()=>{setTab(item.id);setModal(null);}} style={styles.navItem} accessibilityRole="tab" accessibilityState={{selected:tab===item.id}}><View style={[styles.navIconWrap,tab===item.id&&styles.navIconWrapActive]}><Text style={[styles.navIcon,tab===item.id&&styles.navActive]}>{item.icon}</Text></View><Text style={[styles.navLabel,tab===item.id&&styles.navActive]}>{item.label}</Text></Pressable>)}</View>
 
     <Modal visible={modal!==null} animationType="slide" onRequestClose={()=>{setModal(null);setCheckout(null);}}>
       <SafeAreaView style={styles.modalRoot}>
@@ -573,7 +625,7 @@ function Screen() {
         </Text><View style={{width:42}}/></View>
         {!!error&&<Text style={styles.error}>{error}</Text>}
         {modal==='vehicle'&&selectedVehicle&&<ScrollView contentContainerStyle={styles.modalBody}>
-          {vehicleImage(selectedVehicle)?<Image source={{uri:vehicleImage(selectedVehicle)}} style={styles.detailImage}/>:<View style={styles.detailImagePlaceholder}><Text style={styles.quickIcon}>⚡</Text></View>}
+          <VehiclePhoto vehicle={selectedVehicle} base={apiBaseUrl} large/>
           <Text style={styles.screenTitle}>{selectedVehicle.model?.brand} {selectedVehicle.model?.name}</Text><StatusPill status={selectedVehicle.status}/>
           <Text style={styles.bodyText}>{selectedVehicle.model?.specifications||'Thông tin xe đang được cập nhật.'}</Text>
           <Panel><Text style={styles.cardTitle}>Thông tin thuê</Text><Text>Giá thuê: {money(selectedVehicle.dailyRate)} / ngày</Text><Text>Tiền cọc: {money(selectedVehicle.depositAmount)}</Text><Text>Mã xe: {selectedVehicle.code}</Text><Text>Biển số: {selectedVehicle.licensePlate}</Text><Text>Trạm: {selectedVehicle.station?.name}</Text><Text>{selectedVehicle.station?.address}</Text></Panel>
@@ -655,7 +707,7 @@ function Screen() {
             <Panel><Text style={styles.cardTitle}>{bookingDetail.vehicle?.model?.brand} {bookingDetail.vehicle?.model?.name}</Text><Text>{bookingDetail.vehicle?.code} · {bookingDetail.vehicle?.station?.name}</Text><Text>Nhận: {dateText(bookingDetail.pickupAt)}</Text><Text>Trả: {dateText(bookingDetail.returnAt)}</Text><Text>Phương thức: {bookingDetail.preferredPaymentMethod||'CASH'}</Text><Text>Hạn giữ chỗ: {dateText(bookingDetail.holdExpiresAt||undefined)}</Text></Panel>
             {paymentSummary&&<Panel><Text style={styles.cardTitle}>Tổng quan thanh toán</Text><Text>Tiền thuê: {money(paymentSummary.rental.collected)} / {money(paymentSummary.rental.amountDue)}</Text><Text>Tiền cọc đã thu: {money(paymentSummary.deposit.collected)}</Text><Text>Đã khấu trừ: {money(paymentSummary.deposit.deductions)}</Text><Text>Đã hoàn: {money(paymentSummary.deposit.refunded)}</Text><Text>Tiền cọc có thể hoàn: {money(paymentSummary.deposit.refundable)}</Text><Text>Phụ phí còn lại: {money(paymentSummary.extras.outstanding)}</Text></Panel>}
             {bookingDetail.preferredPaymentMethod==='SEPAY'&&paymentSummary&&!['CANCELLED','EXPIRED','COMPLETED'].includes(bookingDetail.status)&&(paymentSummary.rental.outstanding>0||paymentSummary.deposit.collected<paymentSummary.deposit.amountExpected)&&<ActionButton title="Thanh toán tiền thuê + tiền cọc" onPress={()=>void startCheckout(bookingDetail.id)} disabled={busy}/>}
-            <ActionButton title="Làm mới trạng thái đơn và thanh toán" secondary onPress={()=>void loadBookingDetail(bookingDetail.id)} disabled={busy}/>
+            <Text style={styles.syncText}>●  Tự đồng bộ trạng thái đơn và thanh toán</Text>
             {bookingDetail.preferredPaymentMethod==='CASH'&&<Text style={styles.muted}>Vui lòng thanh toán tiền mặt tại trạm và nhận xác nhận từ nhân viên.</Text>}
             {bookingDetail.preferredPaymentMethod==='TRANSFER'&&<Text style={styles.muted}>Vui lòng làm theo hướng dẫn chuyển khoản của nhân viên. Trạng thái sẽ cập nhật sau khi đối soát.</Text>}
             <Text style={styles.sectionTitle}>Lịch sử giao dịch</Text>
@@ -669,9 +721,9 @@ function Screen() {
           </>}
         </ScrollView>}
 
-        {modal==='checkout'&&checkout&&<View style={styles.flex}><Text style={styles.muted}>Không đóng ứng dụng khi đang chuyển tới cổng thanh toán. Sau khi SePay chuyển hướng về, hãy làm mới trạng thái giao dịch trong chi tiết đơn.</Text><WebView style={styles.flex} originWhitelist={['*']} source={{html:checkoutHtml}} onNavigationStateChange={nav=>{
+        {modal==='checkout'&&checkout&&<View style={styles.flex}><Text style={styles.muted}>Không đóng ứng dụng khi đang chuyển tới cổng thanh toán. Sau khi SePay chuyển hướng về, trạng thái giao dịch sẽ tự cập nhật khi máy chủ xác nhận.</Text><WebView style={styles.flex} originWhitelist={['*']} source={{html:checkoutHtml}} onNavigationStateChange={nav=>{
           if(nav.url.includes('/api/payments/sepay/return')||nav.url.includes('/bookings/')&&nav.url.includes('/payments')){
-            setCheckout(null);setModal('booking-detail');if(bookingDetail)void loadBookingDetail(bookingDetail.id);setNotice('Đã quay lại từ cổng thanh toán. Hãy kiểm tra trạng thái giao dịch.');
+            setCheckout(null);setModal('booking-detail');if(bookingDetail)void loadBookingDetail(bookingDetail.id);setNotice('Đã quay lại từ cổng thanh toán. Hệ thống đang tự đối soát giao dịch.');
           }
         }}/></View>}
 
@@ -730,21 +782,22 @@ function Screen() {
 export default function App(){return <SafeAreaProvider><Screen/></SafeAreaProvider>;}
 
 const styles=StyleSheet.create({
-  root:{flex:1,backgroundColor:'#f5faf7'},flex:{flex:1},center:{flex:1,justifyContent:'center',alignItems:'center'},
+  syncText:{fontSize:12,color:'#087d58',fontWeight:'600',paddingVertical:4},navIconWrap:{paddingHorizontal:15,paddingVertical:5,borderRadius:15},navIconWrapActive:{backgroundColor:'#e0f2e9'},
+  root:{flex:1,backgroundColor:'#f3f6f4'},flex:{flex:1},center:{flex:1,justifyContent:'center',alignItems:'center'},
   header:{paddingHorizontal:20,paddingVertical:12,backgroundColor:'#fff',flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderBottomColor:'#e6eee8'},
   brand:{fontSize:27,fontWeight:'900',color:'#087d58',letterSpacing:-.8},bolt:{color:'#85b84b'},headerSub:{fontSize:9,fontWeight:'800',letterSpacing:1.6,color:'#80958a',marginTop:1},
   bell:{width:42,height:42,borderRadius:21,backgroundColor:'#f1f8f3',alignItems:'center',justifyContent:'center'},bellText:{fontSize:24,color:'#087d58'},badge:{position:'absolute',right:-2,top:-2,backgroundColor:'#e64e50',color:'#fff',fontSize:10,fontWeight:'800',borderRadius:10,overflow:'hidden',paddingHorizontal:5,paddingVertical:2},
-  content:{padding:18,paddingBottom:28},gap:{gap:16},hero:{backgroundColor:'#dff4e7',borderRadius:24,padding:22,gap:14},eyebrow:{fontSize:10,fontWeight:'900',letterSpacing:1.8,color:'#16825d'},heroTitle:{fontSize:34,lineHeight:39,fontWeight:'900',color:'#153d2d',letterSpacing:-1.2},heroText:{fontSize:14,lineHeight:21,color:'#557565'},
-  quickGrid:{flexDirection:'row',gap:9},quickCard:{flex:1,backgroundColor:'#fff',padding:12,borderRadius:16,borderWidth:1,borderColor:'#e6eee8',gap:5},quickIcon:{fontSize:26,color:'#087d58'},cardTitle:{fontSize:15,fontWeight:'800',color:'#193e30'},muted:{fontSize:12,color:'#71847a',lineHeight:18},price:{fontSize:16,fontWeight:'900',color:'#087d58'},rowBetween:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},
+  content:{padding:18,paddingBottom:28},gap:{gap:16},hero:{backgroundColor:'#d9f2e4',borderRadius:26,padding:24,gap:12},eyebrow:{fontSize:10,fontWeight:'900',letterSpacing:1.8,color:'#16825d'},heroTitle:{fontSize:34,lineHeight:39,fontWeight:'900',color:'#153d2d',letterSpacing:-1.2},heroText:{fontSize:14,lineHeight:21,color:'#557565'},
+  quickGrid:{flexDirection:'row',gap:9},quickCard:{flex:1,position:'relative',backgroundColor:'#fff',padding:12,borderRadius:16,borderWidth:1,borderColor:'#e6eee8',gap:5},quickIcon:{fontSize:26,color:'#087d58'},cardTitle:{fontSize:16,fontWeight:'700',color:'#193e30'},muted:{fontSize:13,color:'#546a60',lineHeight:20},price:{fontSize:16,fontWeight:'900',color:'#087d58'},rowBetween:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},
   titleWrap:{gap:3},screenTitle:{fontSize:23,fontWeight:'900',color:'#193e30',letterSpacing:-.5},sectionTitle:{fontSize:16,fontWeight:'900',color:'#193e30',marginTop:5},link:{fontSize:13,fontWeight:'800',color:'#087d58'},bodyText:{fontSize:14,color:'#354d42',lineHeight:21},
-  vehicleCard:{backgroundColor:'#fff',borderRadius:18,padding:12,borderWidth:1,borderColor:'#e6eee8',flexDirection:'row',alignItems:'center',gap:12},vehicleImage:{width:94,height:86,borderRadius:13,backgroundColor:'#eff5f0'},imagePlaceholder:{width:94,height:86,borderRadius:13,backgroundColor:'#e7f4eb',alignItems:'center',justifyContent:'center'},vehicleInfo:{flex:1,gap:4},status:{overflow:'hidden',borderRadius:10,backgroundColor:'#e6f5ec',color:'#087d58',fontSize:10,fontWeight:'800',paddingHorizontal:8,paddingVertical:5},
+  vehicleCard:{backgroundColor:'#fff',borderRadius:18,padding:12,borderWidth:1,borderColor:'#e6eee8',flexDirection:'row',alignItems:'center',gap:12},vehicleImage:{width:104,height:104,borderRadius:13,backgroundColor:'#eff5f0'},imagePlaceholder:{width:104,height:104,borderRadius:13,backgroundColor:'#e7f4eb',alignItems:'center',justifyContent:'center'},vehicleInfo:{flex:1,gap:4},status:{overflow:'hidden',borderRadius:10,backgroundColor:'#e6f5ec',color:'#087d58',fontSize:10,fontWeight:'800',paddingHorizontal:8,paddingVertical:5},
   stationCard:{backgroundColor:'#fff',borderRadius:15,padding:15,borderWidth:1,borderColor:'#e6eee8',gap:5},distance:{fontWeight:'900',color:'#087d58',fontSize:13},panel:{backgroundColor:'#fff',borderRadius:16,padding:15,borderWidth:1,borderColor:'#e5eee8',gap:8},
   bookingCard:{backgroundColor:'#fff',borderRadius:17,padding:15,borderWidth:1,borderColor:'#e5eee8',gap:8},filterToggle:{paddingVertical:5},filterText:{fontSize:13,color:'#087d58',fontWeight:'700'},empty:{textAlign:'center',padding:22,color:'#71847a'},
   mapWrap:{height:300,borderRadius:18,overflow:'hidden',borderWidth:1,borderColor:'#dfeae2'},map:{flex:1},profileAvatar:{width:58,height:58,borderRadius:29,backgroundColor:'#dff4e7',textAlign:'center',textAlignVertical:'center',fontSize:28,fontWeight:'900',color:'#087d58',overflow:'hidden'},profileName:{fontSize:20,fontWeight:'900',color:'#193e30'},
-  bottomNav:{flexDirection:'row',backgroundColor:'#fff',borderTopWidth:1,borderTopColor:'#e5eee8',paddingTop:8,paddingBottom:5},navItem:{flex:1,alignItems:'center',gap:3},navIcon:{fontSize:20,color:'#8b9b92'},navLabel:{fontSize:10,color:'#8b9b92'},navActive:{color:'#087d58',fontWeight:'900'},
+  bottomNav:{flexDirection:'row',backgroundColor:'#fff',borderTopWidth:1,borderTopColor:'#e5eee8',paddingTop:8,paddingBottom:5},navItem:{flex:1,alignItems:'center',gap:3},navIcon:{fontSize:20,color:'#8b9b92'},navLabel:{fontSize:11,color:'#60746a'},navActive:{color:'#087d58',fontWeight:'900'},
   auth:{flexGrow:1,justifyContent:'center',padding:24,gap:16},authTitle:{fontSize:30,fontWeight:'900',color:'#193e30',marginTop:25},smallCenter:{fontSize:11,color:'#819187',textAlign:'center',lineHeight:17,marginTop:12},
   fieldWrap:{gap:7},fieldLabel:{fontSize:12,fontWeight:'800',color:'#52685c'},input:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e1',borderRadius:12,paddingHorizontal:14,paddingVertical:13,fontSize:15,color:'#173d30'},multiline:{minHeight:105,textAlignVertical:'top'},
-  button:{backgroundColor:'#087d58',borderRadius:13,padding:14,alignItems:'center',justifyContent:'center',minHeight:48},buttonText:{fontSize:14,fontWeight:'900',color:'#fff'},buttonSecondary:{backgroundColor:'#e8f4ec',borderWidth:1,borderColor:'#d2e8d9'},buttonSecondaryText:{color:'#087d58'},disabled:{opacity:.5},
+  button:{backgroundColor:'#087d58',borderRadius:13,padding:14,alignItems:'center',justifyContent:'center',minHeight:48},buttonText:{fontSize:15,fontWeight:'700',color:'#fff'},buttonSecondary:{backgroundColor:'#e8f4ec',borderWidth:1,borderColor:'#d2e8d9'},buttonSecondaryText:{color:'#087d58'},disabled:{opacity:.5},
   error:{color:'#a72e39',backgroundColor:'#fff0f1',padding:11,borderRadius:10,fontSize:13},notice:{backgroundColor:'#e9f7ed',padding:10},noticeText:{color:'#087d58',fontSize:12,fontWeight:'700'},errorBanner:{paddingHorizontal:12,paddingTop:8},successText:{color:'#087d58',fontWeight:'800'},
   modalRoot:{flex:1,backgroundColor:'#f5faf7'},modalHeader:{height:56,backgroundColor:'#fff',paddingHorizontal:18,flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderColor:'#e5eee8'},modalHeading:{fontSize:15,fontWeight:'900',color:'#193e30'},modalBody:{padding:18,paddingBottom:40,gap:15},
   detailImage:{width:'100%',height:210,borderRadius:18,backgroundColor:'#e8f0ea'},detailImagePlaceholder:{height:190,borderRadius:18,backgroundColor:'#e5f3e9',alignItems:'center',justifyContent:'center'},

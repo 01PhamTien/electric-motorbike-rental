@@ -11,7 +11,7 @@ const customerNav:NavItem[]=[
  {to:'/',label:'Trang chủ',icon:'home',end:true},{to:'/vehicles',label:'Khám phá xe',icon:'bike'},{to:'/stations',label:'Điểm nhận xe',icon:'map'},{to:'/bookings/my',label:'Đơn thuê của tôi',icon:'clipboard'},{to:'/battery-swap',label:'Đổi pin nhanh',icon:'battery'}
 ];
 const staffGroups:NavGroup[]=[
- {title:'CÔNG VIỆC',items:[{to:'/operations',label:'Tổng quan vận hành',icon:'home',end:true},{to:'/operations/bookings',label:'Đơn thuê & bàn giao',icon:'clipboard'},{to:'/operations/shift',label:'Nhận ca & bàn giao ca',icon:'users'},{to:'/operations/calendar',label:'Lịch xe & bảo dưỡng',icon:'calendar'},{to:'/my-schedule',label:'Lịch trực của tôi',icon:'calendar'},{to:'/locations',label:'Bản đồ & vị trí xe',icon:'map'}]},
+ {title:'CÔNG VIỆC',items:[{to:'/operations',label:'Tổng quan vận hành',icon:'home',end:true},{to:'/operations/requests',label:'Yêu cầu đặt xe',icon:'clipboard'},{to:'/operations/pickups',label:'Bàn giao xe',icon:'bike'},{to:'/operations/returns',label:'Thuê & nhận trả xe',icon:'bike'},{to:'/operations/bookings',label:'Tất cả đơn thuê',icon:'clipboard'},{to:'/operations/shift',label:'Nhận ca & bàn giao ca',icon:'users'},{to:'/operations/calendar',label:'Lịch xe & bảo dưỡng',icon:'calendar'},{to:'/my-schedule',label:'Lịch trực của tôi',icon:'calendar'},{to:'/locations',label:'Bản đồ & vị trí xe',icon:'map'}]},
  {title:'ĐIỀU PHỐI',items:[{to:'/maintenance',label:'Bảo dưỡng',icon:'wrench'},{to:'/vehicle-transfers',label:'Điều chuyển xe',icon:'truck'},{to:'/batteries',label:'Kho pin',icon:'battery'},{to:'/battery-swap/requests',label:'Yêu cầu đổi pin',icon:'battery'},{to:'/issues',label:'Sự cố',icon:'alert'},{to:'/operating-costs',label:'Chi phí vận hành',icon:'receipt'}]}
 ];
 const adminGroups:NavGroup[]=[
@@ -21,7 +21,7 @@ const adminGroups:NavGroup[]=[
  {title:'KIỂM SOÁT',items:[{to:'/admin/audit-logs',label:'Nhật ký hệ thống',icon:'shield'}]}
 ];
 const routeTitles:[string,string][]=[
- ['/operations/bookings/','Chi tiết đơn thuê'],['/operations/bookings','Đơn thuê & bàn giao'],['/operations/shift','Nhận ca & bàn giao ca'],['/operations/calendar','Lịch xe & bảo dưỡng'],['/operations/handover/','Biên bản bàn giao'],['/bookings/my','Đơn thuê của tôi'],['/bookings/','Chi tiết đơn thuê'],['/admin/staff-schedules','Lịch phân ca'],['/admin/staff-presence','Nhân viên đang trực'],['/admin/audit-logs','Nhật ký hệ thống'],['/admin/dashboard','Báo cáo & phân tích'],['/admin/vehicles','Quản lý đội xe'],['/admin/models','Quản lý dòng xe'],['/admin/stations','Quản lý trạm xe'],['/admin/staff','Quản lý nhân sự'],['/admin/customers','Quản lý khách hàng'],['/admin/vouchers','Quản lý voucher'],['/operations','Tổng quan vận hành'],['/my-schedule','Lịch trực của tôi'],['/locations','Bản đồ & vị trí xe'],['/maintenance','Bảo dưỡng'],['/vehicle-transfers','Điều chuyển xe'],['/battery-swap/requests','Yêu cầu đổi pin'],['/batteries','Kho pin'],['/issues','Quản lý sự cố'],['/operating-costs','Chi phí vận hành'],['/notifications','Thông báo'],['/profile','Hồ sơ & bảo mật'],['/vehicles','Khám phá xe'],['/stations','Điểm nhận xe'],['/bookings/my','Đơn thuê của tôi'],['/battery-swap','Đổi pin nhanh'],['/admin','Dashboard']
+ ['/operations/bookings/','Chi tiết đơn thuê'],['/operations/requests','Yêu cầu đặt xe'],['/operations/pickups','Bàn giao xe'],['/operations/returns','Thuê & nhận trả xe'],['/operations/bookings','Đơn thuê & bàn giao'],['/operations/shift','Nhận ca & bàn giao ca'],['/operations/calendar','Lịch xe & bảo dưỡng'],['/operations/handover/','Biên bản bàn giao'],['/bookings/my','Đơn thuê của tôi'],['/bookings/','Chi tiết đơn thuê'],['/admin/staff-schedules','Lịch phân ca'],['/admin/staff-presence','Nhân viên đang trực'],['/admin/audit-logs','Nhật ký hệ thống'],['/admin/dashboard','Báo cáo & phân tích'],['/admin/vehicles','Quản lý đội xe'],['/admin/models','Quản lý dòng xe'],['/admin/stations','Quản lý trạm xe'],['/admin/staff','Quản lý nhân sự'],['/admin/customers','Quản lý khách hàng'],['/admin/vouchers','Quản lý voucher'],['/operations','Tổng quan vận hành'],['/my-schedule','Lịch trực của tôi'],['/locations','Bản đồ & vị trí xe'],['/maintenance','Bảo dưỡng'],['/vehicle-transfers','Điều chuyển xe'],['/battery-swap/requests','Yêu cầu đổi pin'],['/batteries','Kho pin'],['/issues','Quản lý sự cố'],['/operating-costs','Chi phí vận hành'],['/notifications','Thông báo'],['/profile','Hồ sơ & bảo mật'],['/vehicles','Khám phá xe'],['/stations','Điểm nhận xe'],['/bookings/my','Đơn thuê của tôi'],['/battery-swap','Đổi pin nhanh'],['/admin','Dashboard']
 ];
 
 export function MainLayout(){
@@ -60,9 +60,9 @@ export function MainLayout(){
      tasks.push(...specs.map(async spec=>{
       const params=spec.key==='/battery-swap/requests'&&user?.stationId?{stationId:user.stationId}:undefined;
       const {data}=await api.get(spec.url,{params});
-      const rows:Array<{status:string;expiresAt?:string}>=Array.isArray(data)?data:data?.items??[];
+      const rows:Array<{status:string;expiresAt?:string;returnAt?:string}>=Array.isArray(data)?data:data?.items??[];
       const count=rows.filter(row=>spec.statuses.includes(row.status)&&(spec.key!=='/battery-swap/requests'||!row.expiresAt||new Date(row.expiresAt).getTime()>Date.now())).length;
-      if(active)setCounts(old=>({...old,[spec.key]:count}));
+      if(active)setCounts(old=>({...old,[spec.key]:count,...(spec.key==='/operations/bookings'?{'/operations/requests':rows.filter(row=>row.status==='PENDING').length,'/operations/pickups':rows.filter(row=>row.status==='CONFIRMED').length,'/operations/returns':rows.filter(row=>row.status==='RENTING'&&row.returnAt&&new Date(row.returnAt).getTime()<=Date.now()).length}: {})}));
      }));
     }
     await Promise.allSettled(tasks);
@@ -73,7 +73,7 @@ export function MainLayout(){
   const onVisibility=()=>{if(!document.hidden)void refresh();};
   document.addEventListener('visibilitychange',onVisibility);
   return()=>{active=false;window.clearInterval(id);document.removeEventListener('visibilitychange',onVisibility);};
- },[loggedIn,management,user?.email,user?.stationId,loadUnread,location.pathname]);
+ },[loggedIn,management,user?.email,user?.stationId,loadUnread]);
  useEffect(()=>{setMobileOpen(false);setAccountOpen(false);},[location.pathname]);
  const pageTitle=routeTitles.find(([path])=>path==='/admin'?location.pathname==='/admin':location.pathname===path||location.pathname.startsWith(path))?.[1]||'Không gian làm việc';
  const navClass=({isActive}:{isActive:boolean})=>'group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition '+(isActive?'bg-[#edf6ef] text-[#176b4e]':'text-[#64776d] hover:bg-[#f5f8f5] hover:text-[#203b34]');

@@ -6,8 +6,9 @@ import { Ionicons } from '@expo/vector-icons';
 
 type Station={id:number;name:string;address:string;latitude:string;longitude:string;phone?:string|null;isActive:boolean};
 type Mode='foot'|'car';
-type Route={coordinates:LatLng[];distance:number;duration:number;origin:LatLng;stationId:number;mode:Mode};
-type Props={stations:Station[];location:Location.LocationObjectCoords|null;initialStationId:number|null;onLocation:(coords:Location.LocationObjectCoords)=>void;onVehicles:(station:Station)=>void;availableCounts:Record<number,number>};
+type RouteStep={instruction:string;distance:number;coordinate:LatLng};
+type Route={coordinates:LatLng[];distance:number;duration:number;origin:LatLng;stationId:number;mode:Mode;steps:RouteStep[]};
+type Props={stations:Station[];location:Location.LocationObjectCoords|null;initialStationId:number|null;onLocation:(coords:Location.LocationObjectCoords)=>void;onVehicles:(station:Station)=>void;availableCounts:Record<number,number>|null};
 const green='#087d58',ink='#182b23',muted='#63766c';
 function point(station:Station):LatLng|null{
   const latitude=Number(station.latitude),longitude=Number(station.longitude);
@@ -27,7 +28,7 @@ async function getRoute(origin:LatLng,destination:LatLng,mode:Mode,signal:AbortS
   if(!base.startsWith('https://'))throw new Error('Máy chủ chỉ đường phải dùng HTTPS.');
   if(Date.now()-lastRequest<1100)throw new Error('Vui lòng thử lại sau giây lát.');
   lastRequest=Date.now();
-  const url=base+'/'+origin.longitude.toFixed(6)+','+origin.latitude.toFixed(6)+';'+destination.longitude.toFixed(6)+','+destination.latitude.toFixed(6)+'?overview=full&geometries=geojson&steps=false&alternatives=false&generate_hints=false';
+  const url=base+'/'+origin.longitude.toFixed(6)+','+origin.latitude.toFixed(6)+';'+destination.longitude.toFixed(6)+','+destination.latitude.toFixed(6)+'?overview=full&geometries=geojson&steps=true&alternatives=false&generate_hints=false';
   const response=await fetch(url,{signal,headers:{Accept:'application/json','User-Agent':'VoltGo-Mobile/0.1 (educational demo)'}});
   if(!response.ok)throw new Error('Dịch vụ chỉ đường chưa phản hồi. Hãy thử lại.');
   const data=await response.json();
@@ -35,33 +36,47 @@ async function getRoute(origin:LatLng,destination:LatLng,mode:Mode,signal:AbortS
   if(data.code!=='Ok'||!first||!Array.isArray(first.geometry?.coordinates)||!Number.isFinite(first.distance)||!Number.isFinite(first.duration)||first.distance<0||first.duration<0)throw new Error('Không tìm được tuyến đường phù hợp.');
   const coordinates:LatLng[]=first.geometry.coordinates.map((p:unknown)=>Array.isArray(p)&&p.length>=2&&typeof p[0]==='number'&&typeof p[1]==='number'?{latitude:p[1],longitude:p[0]}:null).filter((p:LatLng|null):p is LatLng=>p!==null&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude)&&Math.abs(p.latitude)<=90&&Math.abs(p.longitude)<=180);
   if(coordinates.length<2)throw new Error('Dữ liệu tuyến đường không hợp lệ.');
-  return {coordinates,distance:first.distance,duration:first.duration};
+  const steps:RouteStep[]=[];
+  if(Array.isArray(first.legs))for(const leg of first.legs){
+    if(!Array.isArray(leg.steps))continue;
+    for(const step of leg.steps){
+      const maneuver=step.maneuver,position=maneuver?.location;
+      if(!Array.isArray(position)||position.length<2||!Number.isFinite(position[0])||!Number.isFinite(position[1])||!Number.isFinite(step.distance)||step.distance<0)continue;
+      const direction:Record<string,string>={'left':'Rẽ trái','right':'Rẽ phải','slight left':'Chếch trái','slight right':'Chếch phải','sharp left':'Rẽ gấp trái','sharp right':'Rẽ gấp phải','straight':'Đi thẳng','uturn':'Quay đầu'};
+      const type=maneuver.type;
+      let instruction=type==='depart'?'Bắt đầu đi':type==='arrive'?'Đến trạm':type==='roundabout'||type==='rotary'?'Vào vòng xuyến'+(Number.isInteger(maneuver.exit)?', theo lối ra '+maneuver.exit:''):direction[maneuver.modifier]||'Tiếp tục theo tuyến';
+      if(typeof step.name==='string'&&step.name.trim()&&type!=='arrive')instruction+=' · '+step.name;
+      steps.push({instruction,distance:step.distance,coordinate:{latitude:position[1],longitude:position[0]}});
+    }
+  }
+  return {coordinates,distance:first.distance,duration:first.duration,steps};
 }
 export function StationMapScreen({stations,location,initialStationId,onLocation,onVehicles,availableCounts}:Props){
   const map=useRef<MapView|null>(null);
   const [selectedId,setSelectedId]=useState<number|null>(initialStationId);
   const [query,setQuery]=useState(''),[mode,setMode]=useState<Mode>('foot');
   const [route,setRoute]=useState<Route|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('');
-  const [ready,setReady]=useState(false);
+  const [ready,setReady]=useState(false),[showSteps,setShowSteps]=useState(false);
   const request=useRef<AbortController|null>(null),sequence=useRef(0),alive=useRef(true);
-  const hasCentered=useRef(false);
+  const hasCentered=useRef(false),hasGpsCentered=useRef(false),manualMap=useRef(false);
   const sorted=useMemo(()=>stations.filter(s=>s.isActive!==false).map(s=>({station:s,coordinate:point(s)})).filter((s):s is {station:Station;coordinate:LatLng}=>s.coordinate!==null).map(s=>({...s,distance:location?km(location,s.coordinate):null})).sort((a,b)=>(a.distance??Infinity)-(b.distance??Infinity)),[stations,location]);
   const selected=sorted.find(s=>s.station.id===selectedId);
   const visible=sorted.filter(s=>(s.station.name+' '+s.station.address).toLocaleLowerCase('vi-VN').includes(query.trim().toLocaleLowerCase('vi-VN')));
-  const clearRoute=()=>{sequence.current+=1;request.current?.abort();request.current=null;setRoute(null);setLoading(false);setError('');};
+  const clearRoute=()=>{sequence.current+=1;request.current?.abort();request.current=null;setRoute(null);setShowSteps(false);setLoading(false);setError('');};
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;sequence.current+=1;request.current?.abort();};},[]);
-  useEffect(()=>{if(initialStationId!==null){setSelectedId(initialStationId);}},[initialStationId]);
+  useEffect(()=>{setSelectedId(initialStationId);},[initialStationId]);
   useEffect(()=>{
-    if(!ready||hasCentered.current)return;
-    const target=selected?.coordinate||location||sorted[0]?.coordinate;
-    if(target){hasCentered.current=true;map.current?.animateToRegion({...target,latitudeDelta:.035,longitudeDelta:.035},350);}
-  },[ready,selected,location,sorted]);
+    if(!ready||manualMap.current||route)return;
+    if(selected){if(!hasCentered.current){hasCentered.current=true;map.current?.animateToRegion({...selected.coordinate,latitudeDelta:.035,longitudeDelta:.035},350);}return;}
+    if(location&&!hasGpsCentered.current){hasGpsCentered.current=true;hasCentered.current=true;map.current?.animateToRegion({...location,latitudeDelta:.035,longitudeDelta:.035},350);return;}
+    if(!hasCentered.current&&sorted[0]){hasCentered.current=true;map.current?.animateToRegion({...sorted[0].coordinate,latitudeDelta:.035,longitudeDelta:.035},350);}
+  },[ready,selected,location,sorted,route]);
   useEffect(()=>{
     if(!ready||!route)return;
     map.current?.fitToCoordinates([route.origin,...route.coordinates],{edgePadding:{top:65,right:40,bottom:55,left:40},animated:true});
   },[ready,route]);
   function selectStation(id:number){
-    clearRoute();setSelectedId(id);
+    clearRoute();setSelectedId(id);manualMap.current=true;
     const target=sorted.find(s=>s.station.id===id)?.coordinate;
     if(target)map.current?.animateToRegion({...target,latitudeDelta:.025,longitudeDelta:.025},250);
   }
@@ -81,7 +96,7 @@ export function StationMapScreen({stations,location,initialStationId,onLocation,
     if(!selected||loading)return;
     const destination=selected.coordinate,id=selected.station.id,chosenMode=mode;
     const seq=++sequence.current;request.current?.abort();const controller=new AbortController();request.current=controller;
-    setLoading(true);setError('');setRoute(null);
+    setLoading(true);setError('');setRoute(null);setShowSteps(false);
     let timer:ReturnType<typeof setTimeout>|undefined;
     try{
       const origin=await locate();
@@ -94,9 +109,9 @@ export function StationMapScreen({stations,location,initialStationId,onLocation,
   }
   const initial=selected?.coordinate||location||sorted[0]?.coordinate||{latitude:16.0544,longitude:108.2022};
   return <View style={s.root}>
-    <View style={s.search}><Ionicons name="search-outline" size={19} color={muted}/><TextInput value={query} onChangeText={setQuery} placeholder="Tìm trạm nhận xe" placeholderTextColor={muted} style={s.searchInput} returnKeyType="search"/>{query!==''&&<Pressable onPress={()=>setQuery('')} accessibilityLabel="Xóa tìm kiếm"><Ionicons name="close-circle" size={19} color={muted}/></Pressable>}</View>
+    <View style={s.search}><Ionicons name="search-outline" size={19} color={muted}/><TextInput value={query} onChangeText={value=>{setQuery(value);if(selectedId!==null){clearRoute();setSelectedId(null);}}} placeholder="Tìm trạm nhận xe" placeholderTextColor={muted} style={s.searchInput} returnKeyType="search"/>{query!==''&&<Pressable onPress={()=>setQuery('')} accessibilityLabel="Xóa tìm kiếm"><Ionicons name="close-circle" size={19} color={muted}/></Pressable>}</View>
     <View style={s.mapBox}>
-      <MapView ref={map} style={StyleSheet.absoluteFill} initialRegion={{...initial,latitudeDelta:.045,longitudeDelta:.045}} onMapReady={()=>setReady(true)} showsUserLocation={Boolean(location)} showsMyLocationButton={false}>
+      <MapView ref={map} style={StyleSheet.absoluteFill} initialRegion={{...initial,latitudeDelta:.045,longitudeDelta:.045}} onMapReady={()=>setReady(true)} onPanDrag={()=>{manualMap.current=true;}} showsUserLocation={Boolean(location)} showsMyLocationButton={false}>
         {sorted.map(({station,coordinate})=><Marker key={station.id} coordinate={coordinate} pinColor={station.id===selectedId?green:'#5c7a6a'} title={station.name} onPress={()=>selectStation(station.id)}/>)}
         {route&&<Polyline coordinates={route.coordinates} strokeColor={green} strokeWidth={5}/>}
         {route&&<Marker coordinate={route.origin} title="Điểm xuất phát" pinColor="#2563eb"/>}
@@ -107,23 +122,27 @@ export function StationMapScreen({stations,location,initialStationId,onLocation,
     <View style={s.sheet}>
       <View style={s.handle}/>
       {selected?<ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={s.sheetBody}>
-        <View style={s.row}><View style={{flex:1}}><Text style={s.title}>{selected.station.name}</Text><Text style={s.meta}>{selected.station.address}</Text><Text style={s.greenText}>{availableCounts[selected.station.id]??0} xe sẵn sàng{selected.distance!==null?' · '+distanceText(selected.distance*1000)+' đường chim bay':''}</Text></View><Pressable style={s.iconButton} accessibilityLabel="Đóng trạm" onPress={()=>{clearRoute();setSelectedId(null);}}><Ionicons name="close" size={21} color={muted}/></Pressable></View>
+        <View style={s.row}><View style={{flex:1}}><Text style={s.title}>{selected.station.name}</Text><Text style={s.meta}>{selected.station.address}</Text><Text style={s.greenText}>{availableCounts?String(availableCounts[selected.station.id]??0)+' xe sẵn sàng':'Đang tải số xe'}{selected.distance!==null?' · '+distanceText(selected.distance*1000)+' đường chim bay':''}</Text></View><Pressable style={s.iconButton} accessibilityLabel="Đóng trạm" onPress={()=>{clearRoute();setSelectedId(null);}}><Ionicons name="close" size={21} color={muted}/></Pressable></View>
         <View style={s.row}>{(['foot','car'] as const).map(m=><Pressable key={m} accessibilityRole="button" accessibilityState={{selected:mode===m}} onPress={()=>{clearRoute();setMode(m);}} style={[s.mode,mode===m&&s.modeActive]}><Ionicons name={m==='foot'?'walk-outline':'car-outline'} size={17} color={mode===m?green:muted}/><Text style={mode===m?s.greenText:s.meta}>{m==='foot'?'Đi bộ':'Ô tô'}</Text></Pressable>)}</View>
         {route&&<View style={s.routeInfo}><View><Text style={s.routeValue}>{distanceText(route.distance)}</Text><Text style={s.meta}>Theo đường thực tế</Text></View><View><Text style={s.routeValue}>{Math.max(1,Math.ceil(route.duration/60))} phút</Text><Text style={s.meta}>Ước tính, không có giao thông trực tiếp</Text></View></View>}
         {!!error&&<Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+        <Text style={s.meta}>Chỉ khi bấm chỉ đường, tọa độ xuất phát và trạm được gửi tới máy chủ định tuyến (OSRM mặc định, có thể lưu nhật ký). Không gửi tài khoản.</Text>
         <View style={s.row}><Pressable disabled={loading} style={[s.primary,loading&&{opacity:.5}]} onPress={()=>void plan()}>{loading?<ActivityIndicator color="white"/>:<Ionicons name="navigate-outline" size={17} color="white"/>}<Text style={s.primaryText}>{loading?'Đang tìm đường':route?'Tính lại tuyến':'Chỉ đường'}</Text></Pressable><Pressable style={s.secondary} onPress={()=>onVehicles(selected.station)}><Text style={s.greenText}>Xem xe</Text><Ionicons name="chevron-forward" size={15} color={green}/></Pressable></View>
-        <Text style={s.meta}>Khi bấm chỉ đường, tọa độ xuất phát và trạm được gửi tới dịch vụ định tuyến. Đây là xem trước tuyến, không phải dẫn đường trực tiếp.</Text>
+        {route&&route.steps.length>0&&<><Pressable accessibilityRole="button" style={s.stepToggle} onPress={()=>setShowSteps(v=>!v)}><Text style={s.greenText}>{showSteps?'Ẩn các bước':'Xem hướng đi từng bước'} · {route.steps.length} bước</Text><Ionicons name={showSteps?'chevron-up':'chevron-down'} size={17} color={green}/></Pressable>
+        {showSteps&&route.steps.map((step,index)=><Pressable key={index} style={s.station} onPress={()=>map.current?.animateToRegion({...step.coordinate,latitudeDelta:.007,longitudeDelta:.007},300)}><View style={s.stationIcon}><Text style={s.greenText}>{index+1}</Text></View><View style={{flex:1}}><Text style={s.stationTitle}>{step.instruction}</Text>{step.distance>0&&<Text style={s.meta}>{distanceText(step.distance)}</Text>}</View><Ionicons name="locate-outline" size={17} color={muted}/></Pressable>)}</>}
+        <Text style={s.meta}>Xem trước tuyến và các bước hướng dẫn, không tự dẫn đường theo thời gian thực. Tuân thủ biển báo và điều kiện thực tế.</Text>
         <View style={s.row}><Pressable onPress={()=>void Linking.openURL('https://www.openstreetmap.org/copyright').catch(()=>{})}><Text style={s.credit}>© OpenStreetMap contributors · OSRM</Text></Pressable><Pressable onPress={()=>void Linking.openURL('https://www.openstreetmap.org/').catch(()=>{})}><Text style={s.credit}>Sửa bản đồ</Text></Pressable></View>
       </ScrollView>:<ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={s.sheetBody}>
         <Text style={s.title}>{query?'Kết quả tìm kiếm':'Trạm gần bạn'}</Text>
         {!!error&&<Text style={s.error}>{error}</Text>}
         {!location&&<Text style={s.meta}>Bật vị trí để sắp xếp trạm theo khoảng cách.</Text>}
-        {visible.map(({station,distance})=><Pressable key={station.id} onPress={()=>selectStation(station.id)} style={s.station}><View style={s.stationIcon}><Ionicons name="location-outline" size={20} color={green}/></View><View style={{flex:1,gap:3}}><Text numberOfLines={1} style={s.stationTitle}>{station.name}</Text><Text numberOfLines={1} style={s.meta}>{station.address}</Text><Text style={s.greenText}>{availableCounts[station.id]??0} xe sẵn sàng</Text></View><View style={{alignItems:'flex-end',gap:4}}>{distance!==null&&<Text style={s.meta}>{distanceText(distance*1000)}</Text>}<Ionicons name="chevron-forward" size={17} color={muted}/></View></Pressable>)}
+        {visible.map(({station,distance})=><Pressable key={station.id} onPress={()=>selectStation(station.id)} style={s.station}><View style={s.stationIcon}><Ionicons name="location-outline" size={20} color={green}/></View><View style={{flex:1,gap:3}}><Text numberOfLines={1} style={s.stationTitle}>{station.name}</Text><Text numberOfLines={1} style={s.meta}>{station.address}</Text><Text style={s.greenText}>{availableCounts?String(availableCounts[station.id]??0)+' xe sẵn sàng':'Đang tải số xe'}</Text></View><View style={{alignItems:'flex-end',gap:4}}>{distance!==null&&<Text style={s.meta}>{distanceText(distance*1000)}</Text>}<Ionicons name="chevron-forward" size={17} color={muted}/></View></Pressable>)}
         {!visible.length&&<Text style={s.meta}>Không tìm thấy trạm phù hợp có tọa độ hợp lệ.</Text>}
       </ScrollView>}
     </View>
   </View>;
 }
 const s=StyleSheet.create({
+ stepToggle:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingVertical:10,borderBottomWidth:1,borderBottomColor:'#e0e8e3'},
  root:{flex:1,backgroundColor:'#f5f7f5'},search:{marginHorizontal:12,marginVertical:8,backgroundColor:'white',borderRadius:12,borderWidth:1,borderColor:'#e0e8e3',flexDirection:'row',alignItems:'center',gap:9,paddingHorizontal:12,minHeight:44},searchInput:{flex:1,color:ink,fontSize:14,paddingVertical:8},mapBox:{flex:1,minHeight:180,position:'relative',overflow:'hidden'},locate:{position:'absolute',right:12,bottom:12,width:44,height:44,borderRadius:14,backgroundColor:'white',alignItems:'center',justifyContent:'center',elevation:3},mapCount:{position:'absolute',top:10,left:12,backgroundColor:'white',borderRadius:8,padding:7,flexDirection:'row',alignItems:'center',gap:4},sheet:{maxHeight:'54%',backgroundColor:'white',borderTopLeftRadius:20,borderTopRightRadius:20,paddingTop:7,elevation:5},handle:{alignSelf:'center',width:30,height:4,borderRadius:4,backgroundColor:'#d4ddd7',marginBottom:7},sheetBody:{paddingHorizontal:14,paddingBottom:13,gap:10},row:{flexDirection:'row',alignItems:'center',gap:8},title:{fontSize:17,fontWeight:'700',color:ink},stationTitle:{fontSize:14,fontWeight:'700',color:ink},meta:{fontSize:12,lineHeight:17,color:muted},greenText:{fontSize:12,fontWeight:'700',color:green},station:{flexDirection:'row',alignItems:'center',gap:10,borderBottomWidth:1,borderBottomColor:'#edf0ee',paddingVertical:9,minHeight:58},stationIcon:{width:36,height:36,borderRadius:12,backgroundColor:'#e9f5ee',alignItems:'center',justifyContent:'center'},iconButton:{width:44,height:44,alignItems:'center',justifyContent:'center'},mode:{flex:1,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:6,minHeight:40,borderRadius:10,borderWidth:1,borderColor:'#e0e8e3'},modeActive:{backgroundColor:'#e8f5ed',borderColor:green},routeInfo:{flexDirection:'row',justifyContent:'space-between',gap:10,padding:10,borderRadius:12,backgroundColor:'#edf7f0'},routeValue:{fontSize:18,fontWeight:'800',color:green},primary:{flex:1,flexDirection:'row',gap:6,minHeight:44,borderRadius:11,backgroundColor:green,alignItems:'center',justifyContent:'center'},primaryText:{fontWeight:'700',fontSize:13,color:'white'},secondary:{flex:1,flexDirection:'row',gap:4,minHeight:44,borderRadius:11,borderWidth:1,borderColor:'#c8e1d2',alignItems:'center',justifyContent:'center'},error:{fontSize:12,color:'#a32f41',backgroundColor:'#fff1f2',padding:8,borderRadius:8},credit:{fontSize:10,color:green,textDecorationLine:'underline'}
 });

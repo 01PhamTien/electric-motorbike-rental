@@ -126,7 +126,7 @@ function Screen() {
   const [reservations,setReservations]=useState<Reservation[]>([]),[batteryAvailability,setBatteryAvailability]=useState<Record<number,number>>({});
   const [notifications,setNotifications]=useState<Notice[]>([]),[unreadCount,setUnreadCount]=useState(0);
   const [noticeDetail,setNoticeDetail]=useState<Notice|null>(null),[noticesLoaded,setNoticesLoaded]=useState(false),[noticeBusy,setNoticeBusy]=useState(false);
-  const noticeRequest=useRef(0),noticeMutation=useRef(false);
+  const noticeRequest=useRef(0),noticeMutation=useRef(false),noticeReload=useRef(false);
   const [issueType,setIssueType]=useState<'BREAKDOWN'|'LOW_BATTERY'|'ACCIDENT'|'OTHER'>('LOW_BATTERY');
   const [issueSeverity,setIssueSeverity]=useState<'LOW'|'MEDIUM'|'HIGH'|'CRITICAL'>('MEDIUM');
   const [issueDescription,setIssueDescription]=useState('');
@@ -214,7 +214,8 @@ function Screen() {
     if(!token)return;
     let active=true;
     const version=noticeRequest.current;
-    void api<number>('/notifications/unread-count',token).then(v=>{if(active&&!noticeMutation.current&&version===noticeRequest.current)setUnreadCount(Number(v||0));}).catch(()=>{});
+    if(noticeMutation.current||noticeReload.current)return;
+    void api<number>('/notifications/unread-count',token).then(v=>{if(active&&!noticeMutation.current&&!noticeReload.current&&version===noticeRequest.current)setUnreadCount(Number(v||0));}).catch(()=>{});
     return()=>{active=false;};
   },[token,refreshKey]);
 
@@ -227,10 +228,11 @@ function Screen() {
       running=true;
       try{
         const noticeVersion=noticeRequest.current;
+        const canSyncNotices=!noticeMutation.current&&!noticeReload.current;
         const jobs:Promise<unknown>[]=[
-          api<number>('/notifications/unread-count',token).then(v=>{if(active&&!noticeMutation.current&&noticeVersion===noticeRequest.current)setUnreadCount(Number(v||0));}),
           api<Booking[]|{items:Booking[]}>('/bookings/my',token).then(v=>{if(active)setBookings(list(v));}),
         ];
+        if(canSyncNotices)jobs.push(api<number>('/notifications/unread-count',token).then(v=>{if(active&&!noticeMutation.current&&!noticeReload.current&&noticeVersion===noticeRequest.current)setUnreadCount(Number(v||0));}));
         if(tab==='home'||tab==='map'||tab==='vehicles'||modal==='booking')jobs.push(api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token).then(v=>{if(active){setVehicles(list(v));setVehiclesLoaded(true);}}));
         if(tab==='home'||tab==='map')jobs.push(api<Station[]|{items:Station[]}>('/stations',token).then(v=>{if(active)setStations(old=>{const next=list(v).filter(x=>x.isActive!==false);return JSON.stringify(old)===JSON.stringify(next)?old:next;});}));
         if(modal==='booking-detail'&&selectedBooking?.id)jobs.push(loadBookingDetail(selectedBooking.id,true,()=>active));
@@ -245,7 +247,7 @@ function Screen() {
             }
           }));
         }
-        if(modal==='notifications'&&!noticeMutation.current){const version=noticeRequest.current;jobs.push(api<Notice[]>('/notifications',token).then(v=>{if(active&&version===noticeRequest.current&&!noticeMutation.current){setNotifications(list(v));setNoticesLoaded(true);}}));}
+        if(modal==='notifications'&&canSyncNotices){const version=noticeRequest.current;jobs.push(api<Notice[]>('/notifications',token).then(v=>{if(active&&version===noticeRequest.current&&!noticeMutation.current&&!noticeReload.current){setNotifications(list(v));setNoticesLoaded(true);}}));}
         if(modal==='swap'){
           jobs.push(api<Reservation[]>('/batteries/reservations/my',token).then(v=>{if(active)setReservations(list(v));}));
           jobs.push(api<Array<{stationId:number;availableBatteryCount:number}>>('/battery-swap/availability').then(v=>{if(active)setBatteryAvailability(Object.fromEntries(list(v).map(x=>[x.stationId,x.availableBatteryCount])));}));
@@ -364,7 +366,7 @@ function Screen() {
     let pushUnregistered=!registeredPush;
     if(token&&registeredPush){try{await api('/notifications/devices/unregister',token,{expoPushToken:registeredPush});pushUnregistered=true;}catch{pushUnregistered=false;}}
     detailSequence.current+=1;setBookingDetail(null);setSelectedBooking(null);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);setReservations([]);setSelectedVehicle(null);setCheckout(null);setTab('home');
-    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setVehiclesLoaded(false);setStations([]);noticeRequest.current+=1;noticeMutation.current=false;setNotifications([]);setNoticeDetail(null);setNoticesLoaded(false);setNoticeBusy(false);setUnreadCount(0);setLastSync(null);setSyncProblem(false);setLocation(null);setMapStationId(null);setVehicleStationId(null);setModal(null);setNotice('');
+    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setVehiclesLoaded(false);setStations([]);noticeRequest.current+=1;noticeMutation.current=false;noticeReload.current=false;setNotifications([]);setNoticeDetail(null);setNoticesLoaded(false);setNoticeBusy(false);setUnreadCount(0);setLastSync(null);setSyncProblem(false);setLocation(null);setMapStationId(null);setVehicleStationId(null);setModal(null);setNotice('');
   }
 
   async function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');setVehicleReviews([]);setVehicleReviewSummary({total:0,averageRating:null});try{const result=await api<{items:VehicleReview[];total:number;averageRating:number|null}>('/vehicles/'+vehicle.id+'/reviews');setVehicleReviews(list(result.items));setVehicleReviewSummary({total:result.total,averageRating:result.averageRating});}catch{}}
@@ -463,19 +465,19 @@ function Screen() {
   }
 
   async function reloadNotifications(){
-    if(!token||noticeMutation.current)return;
-    const version=++noticeRequest.current;setNoticeBusy(true);setError('');
+    if(!token||noticeMutation.current||noticeReload.current)return;
+    const version=++noticeRequest.current;noticeReload.current=true;setNoticeBusy(true);setError('');
     try{
       const [items,count]=await Promise.all([api<Notice[]>('/notifications',token),api<number>('/notifications/unread-count',token)]);
       if(version===noticeRequest.current){setNotifications(list(items));setUnreadCount(Number(count||0));setNoticesLoaded(true);}
     }catch(e){if(version===noticeRequest.current)setError(errorText(e));}
-    finally{if(version===noticeRequest.current)setNoticeBusy(false);}
+    finally{if(version===noticeRequest.current){noticeReload.current=false;setNoticeBusy(false);}}
   }
   async function openNotifications(){
     setNoticeDetail(null);setModal('notifications');await reloadNotifications();
   }
   async function markNotificationRead(item:Notice){
-    if(item.readAt||noticeMutation.current)return;
+    if(item.readAt||noticeMutation.current||noticeReload.current)return;
     const version=++noticeRequest.current;noticeMutation.current=true;setNoticeBusy(true);
     try{
       const updated=await api<Notice>('/notifications/'+item.id+'/read',token,undefined,'PATCH');
@@ -487,7 +489,7 @@ function Screen() {
     finally{if(version===noticeRequest.current){noticeMutation.current=false;setNoticeBusy(false);}}
   }
   async function markAllNotificationsRead(){
-    if(noticeMutation.current)return;
+    if(noticeMutation.current||noticeReload.current)return;
     const version=++noticeRequest.current;noticeMutation.current=true;setNoticeBusy(true);setError('');
     try{
       await api('/notifications/read-all',token,undefined,'PATCH');

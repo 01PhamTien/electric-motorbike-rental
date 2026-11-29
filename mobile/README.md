@@ -54,7 +54,7 @@ Sửa `.env`:
 - Android Emulator: `EXPO_PUBLIC_API_URL=http://10.0.2.2:3000/api`
 - Điện thoại thật: dùng IP LAN của máy chạy backend, ví dụ `http://192.168.1.10:3000/api`; điện thoại và máy tính phải cùng mạng Wi-Fi, Windows Firewall phải cho phép cổng backend.
 - Truy cập qua Internet: dùng HTTPS Cloudflare Tunnel hiện tại, ví dụ `https://ten-tunnel.trycloudflare.com/api`.
-- Có thể thay đổi địa chỉ API ngay trên màn hình đăng nhập hoặc trong mục Cá nhân → Cấu hình máy chủ API; địa chỉ được lưu trong SecureStore. Máy chủ ngoài mạng nội bộ bắt buộc dùng HTTPS.
+- Có thể thay đổi địa chỉ API trong mục Cấu hình máy chủ trên màn hình đăng nhập; địa chỉ được lưu trong SecureStore. Để tránh gửi phiên đăng nhập tới máy chủ khác, cần đăng xuất trước khi đổi máy chủ. Máy chủ ngoài mạng nội bộ bắt buộc dùng HTTPS.
 
 Không dùng `localhost` trên điện thoại thật vì localhost lúc đó là chính điện thoại. Chỉ dùng HTTP local khi phát triển; build phát hành cần HTTPS.
 
@@ -116,7 +116,15 @@ Chỉ chạy migration còn pending; không chạy seed lại. Migration mới: 
 
 Nếu chưa chạy migration này, các chức năng khác của mobile vẫn hoạt động, nhưng đăng ký push token sẽ trả lỗi. Trung tâm thông báo trong app vẫn đọc dữ liệu từ API hiện có.
 
-## 7. Kiểm tra mã nguồn
+## 7. Đồng bộ giao diện và ảnh xe
+
+- Mobile tự tải dữ liệu qua API mỗi 12 giây khi đang mở ứng dụng, và kiểm tra lại khi quay về từ nền. Không cần bấm làm mới liên tục; vẫn có thể kéo để làm mới danh sách.
+- Chi tiết đơn thuê tự cập nhật thanh toán, trạng thái, lịch sử và yêu cầu hỗ trợ. Khi đang ở cổng SePay, ứng dụng chỉ tự quay về chi tiết đơn nếu API xác nhận đã thu đủ tiền thuê và cọc; màn hình thành công của SePay không thay thế IPN.
+- Thông báo trong ứng dụng tự cập nhật số chưa đọc, kể cả trên Expo Go. Thông báo đẩy Android yêu cầu bản native/development build và thông tin xác thực FCM/EAS; Expo Go SDK 54 không hỗ trợ remote push.
+- Ảnh dòng xe đã upload từ Admin dùng đường dẫn `/api/vehicle-models/images/...` trên máy chủ API hiện tại. Các ảnh public cũ trong `frontend/public/images/vehicle-models` được backend phục vụ khi chạy trong cấu trúc repo đầy đủ. URL ảnh ngoài cần truy cập được trên điện thoại. Nếu ảnh gốc không tồn tại hoặc không tải được, app thử ảnh tiếp theo rồi hiển thị ảnh dự phòng.
+- Không đưa ảnh từ máy cá nhân hoặc đường dẫn đĩa cứng vào trường URL. Tải lại ảnh ở Admin → Dòng xe nếu file vật lý cũ đã bị mất.
+
+## 8. Kiểm tra mã nguồn
 
 ```powershell
 npm run typecheck

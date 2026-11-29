@@ -60,7 +60,7 @@ export function MainLayout(){
       {key:'/vehicle-transfers',url:'/vehicle-transfers',statuses:['PENDING','IN_TRANSIT']},
      ];
      tasks.push(...specs.map(async spec=>{
-      const params=spec.key==='/battery-swap/requests'&&user?.stationId?{stationId:user.stationId}:undefined;
+      const params=spec.key==='/battery-swap/requests'&&role==='STAFF'&&user?.stationId?{stationId:user.stationId}:undefined;
       const {data}=await api.get(spec.url,{params});
       const rows:Array<{status:string;expiresAt?:string;returnAt?:string}>=Array.isArray(data)?data:data?.items??[];
       const count=rows.filter(row=>spec.statuses.includes(row.status)&&(spec.key!=='/battery-swap/requests'||!row.expiresAt||new Date(row.expiresAt).getTime()>Date.now())).length;
@@ -76,7 +76,7 @@ export function MainLayout(){
   document.addEventListener('visibilitychange',onVisibility);
   window.addEventListener(WORKSPACE_UPDATED,onVisibility);
   return()=>{active=false;window.clearInterval(id);document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener(WORKSPACE_UPDATED,onVisibility);};
- },[loggedIn,management,user?.id,user?.stationId,loadUnread]);
+ },[loggedIn,management,role,user?.id,user?.stationId,loadUnread]);
  useEffect(()=>{setMobileOpen(false);setAccountOpen(false);},[location.pathname]);
  const pageTitle=routeTitles.find(([path])=>path==='/admin'?location.pathname==='/admin':location.pathname===path||location.pathname.startsWith(path))?.[1]||'Không gian làm việc';
  const navClass=({isActive}:{isActive:boolean})=>'group flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-semibold transition '+(isActive?'bg-[#edf6ef] text-[#176b4e]':'text-[#64776d] hover:bg-[#f5f8f5] hover:text-[#203b34]');

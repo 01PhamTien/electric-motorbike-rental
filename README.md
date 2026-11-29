@@ -2,6 +2,8 @@
 
 Nền tảng quản lý và cho thuê xe máy điện với ứng dụng Android cho khách hàng, website quản trị cho Admin/Staff và một Backend dùng chung. Dự án phục vụ đồ án, phát triển và kiểm thử nghiệp vụ với SQL Server.
 
+**Website demo:** https://volgo.gt.tc (InfinityFree). API và SQL Server chạy trên máy chủ Windows của nhóm, công khai API qua ngrok HTTPS. Chủ dự án đã xác nhận đăng nhập, nghiệp vụ và SePay trên website; APK độc lập cần kiểm thử riêng trên Android thật.
+
 [GitHub Actions — kiểm tra CI](https://github.com/01PhamTien/electric-motorbike-rental/actions)
 
 ## Mục lục
@@ -12,7 +14,7 @@ Nền tảng quản lý và cho thuê xe máy điện với ứng dụng Android
 - [Backend và SQL Server](#2-backend-và-sql-server)
 - [Website](#3-website)
 - [Ứng dụng Android](#4-ứng-dụng-android)
-- [Cloudflare và SePay](#5-cloudflare-quick-tunnel-và-sepay)
+- [Deploy InfinityFree, ngrok và SePay](#5-deploy-infinityfree-ngrok-và-sepay)
 - [Kịch bản demo](#6-kịch-bản-demo)
 - [Xử lý lỗi](#7-xử-lý-lỗi-thường-gặp)
 - [Kiểm thử và phát hành](#8-kiểm-thử-và-phát-hành)
@@ -22,14 +24,14 @@ Nền tảng quản lý và cho thuê xe máy điện với ứng dụng Android
 
 ```mermaid
 flowchart LR
-  M["Android · Customer"] --> API["NestJS REST API"]
-  W["Website · Admin / Staff / Customer"] --> API
+  M["Android · Customer"] --> T["ngrok HTTPS · API cố định"]
+  W["InfinityFree · volgo.gt.tc"] --> T
+  T --> API["NestJS REST API · Windows :3000"]
   API --> DB[("Microsoft SQL Server")]
   M --> R["OSRM · OpenStreetMap"]
   M --> S["SePay Checkout"]
   W --> S
-  S --> T["Cloudflare HTTPS Tunnel"]
-  T --> API
+  S --> T
   API --> N["Expo Push Service"]
   N -. "Native build đã cấu hình FCM" .-> M
 ```
@@ -95,7 +97,7 @@ electric-motorbike-rental/
 - Windows + PowerShell, Git, Node.js 22 LTS (môi trường CI), npm.
 - SQL Server 2019/2022, SSMS, SQL Server Authentication, TCP/IP đã bật.
 - Điện thoại Android và Expo Go tương thích SDK 54; Android Studio/JDK 17 nếu build native local.
-- Internet cho SePay, định tuyến OSRM, Expo/EAS. Cloudflare Quick Tunnel chỉ cần công khai Backend.
+- Internet cho SePay, định tuyến OSRM, Expo/EAS. ngrok cho triển khai demo công khai; Cloudflare Quick Tunnel là phương án dự phòng.
 
 Tải mới:
 
@@ -200,7 +202,7 @@ Seed cơ bản tạo tài khoản Admin và Staff có email `admin@evrental.loca
 ```powershell
 cd D:\electric-motorbike-rental\mobile
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-npm install
+npm ci
 npx expo start --lan -c
 ```
 
@@ -210,7 +212,7 @@ Cài Expo Go tương thích SDK 54 từ [expo.dev/go](https://expo.dev/go), kế
 | --- | --- |
 | Android Emulator | `http://10.0.2.2:3000/api` |
 | Điện thoại cùng Wi-Fi | `http://192.168.1.3:3000/api` |
-| Điện thoại ngoài LAN | `https://your-current-tunnel.trycloudflare.com/api` |
+| Điện thoại ngoài LAN | `https://your-domain.ngrok-free.dev/api` (thay URL thật) |
 
 IP LAN chỉ là ví dụ. Chạy `ipconfig` trên máy tính để lấy IPv4 thật. Nhập URL vào **Cấu hình máy chủ** trên màn hình đăng nhập app hoặc `EXPO_PUBLIC_API_URL` trong `mobile/.env`. Giá trị lưu trong SecureStore được ưu tiên khi đã cấu hình; đăng xuất trước khi đổi máy chủ. Không dùng localhost trên điện thoại. Cho phép kết nối LAN tới cổng 3000 và Metro 8081 trong firewall phù hợp; không tắt toàn bộ firewall.
 
@@ -218,56 +220,155 @@ Bản đồ: chọn trạm, chọn đi bộ/ô tô, bấm Chỉ đường để 
 
 Thông báo trong app hoạt động trên Expo Go. Push notification Android cần native/development build, EAS project ID, FCM v1 và migration push-device. Xem [mobile/README.md](mobile/README.md) để cấu hình bản native, Maps và APK/AAB.
 
-## 5. Cloudflare Quick Tunnel và SePay
+## 5. Deploy InfinityFree, ngrok và SePay
 
-### PowerShell 4 — khi cần IPN hoặc truy cập API công khai
+### Kiến trúc triển khai demo
 
-Cài cloudflared theo [hướng dẫn Cloudflare](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), chạy Backend ở cổng 3000, rồi:
+| Thành phần | Địa chỉ / nơi chạy |
+| --- | --- |
+| Website Customer / Admin / Staff | https://volgo.gt.tc — InfinityFree, thư mục htdocs |
+| API NestJS | Máy Windows, cổng 3000; HTTPS công khai qua ngrok |
+| SQL Server | Máy Windows hiện tại, không công khai cổng database |
+| Android | API HTTPS ngrok, cùng dữ liệu với website |
+| SePay IPN | URL HTTPS ngrok + /api/payments/sepay/ipn |
+
+InfinityFree chỉ lưu trữ frontend tĩnh, không chạy NestJS hay SQL Server. Máy Windows, SQL Server, Backend và ngrok phải hoạt động; khi tắt máy hoặc mất mạng, website vẫn có thể tải giao diện nhưng API/SePay không hoạt động. Đây không phải hosting Backend/DB 24/7.
+
+### 5.1. Cài ngrok và chạy Tunnel
+
+Đăng ký tại https://dashboard.ngrok.com/signup và cài theo https://ngrok.com/download/windows. Trong PowerShell:
 
 ```powershell
-cloudflared tunnel --url http://localhost:3000
+winget install ngrok -s msstore
+ngrok config add-authtoken YOUR_TOKEN
+ngrok http 3000
 ```
 
-Ví dụ log kết nối từng ghi nhận trong quá trình phát triển:
+Thay YOUR_TOKEN bằng token cá nhân (không chia sẻ). Nếu winget không có gói, dùng bản tải Windows chính thức. Lấy HTTPS Forwarding thật từ ngrok. Gói Free có dev domain gắn với tài khoản; xác nhận địa chỉ không đổi khi chạy lại. Ví dụ trong tài liệu không phải URL API thật. Có thể dùng `ngrok http --url=https://your-domain.ngrok-free.dev 3000` với domain được cấp.
 
-```text
-2026-11-16T21:42:43Z INF Registered tunnel connection connIndex=0 connection=aaf844d4-788a-48c3-847b-a308d1f6b943 event=0 ip=2606:4700:a0::10 location=hkg09 protocol=quic
+### 5.2. Cấu hình ba ứng dụng
+
+Giữ nguyên thông tin SQL Server và bí mật đang hoạt động trong backend/.env. Chỉ chỉnh các giá trị liên quan triển khai:
+
+```dotenv
+FRONTEND_URL=https://volgo.gt.tc
+SEPAY_PUBLIC_URL=https://your-domain.ngrok-free.dev
+SEPAY_ENV=sandbox
 ```
 
-Đây là log đăng ký kết nối QUIC, **không phải URL Tunnel** hoặc bằng chứng SePay nhận IPN. Lấy URL HTTPS `trycloudflare.com` ở dòng log cấp địa chỉ. Giữ cửa sổ Tunnel mở; không cần Tunnel nếu chỉ dùng API LAN và không test SePay.
+frontend/.env:
 
-### Cấu hình Sandbox
+```dotenv
+VITE_API_URL=https://your-domain.ngrok-free.dev/api
+```
 
-`backend/.env` (điền thông tin Sandbox của bạn, không commit):
+mobile/.env:
+
+```dotenv
+EXPO_PUBLIC_API_URL=https://your-domain.ngrok-free.dev/api
+GOOGLE_MAPS_ANDROID_API_KEY=
+```
+
+Thay toàn bộ hostname ví dụ bằng URL HTTPS ngrok thực tế; không thêm /api vào SEPAY_PUBLIC_URL. Không commit file .env. Địa chỉ API là cấu hình công khai, không chứa token/mật khẩu.
+
+Bản main đã có bản sửa CORS cho http://localhost:5173, https://volgo.gt.tc và http://volgo.gt.tc, cùng các header Content-Type, Authorization, ngrok-skip-browser-warning. Axios web gửi header ngrok-skip-browser-warning. Nếu đổi domain, cập nhật allowlist trong backend/src/main.ts; FRONTEND_URL vẫn dùng cho chuyển hướng thanh toán. Chỉ dùng HTTPS khi truy cập hệ thống công khai. Không dùng wildcard CORS cùng credentials.
+
+### 5.3. Chạy hệ thống
+
+PowerShell 1:
+
+```powershell
+cd D:\electric-motorbike-rental\backend
+npm run start:dev
+```
+
+PowerShell 2:
+
+```powershell
+ngrok http 3000
+```
+
+SQL Server phải đang chạy. Không cần mở Cloudflare song song. Có thể kiểm tra API bằng PowerShell (đổi domain thật):
+
+```powershell
+Invoke-RestMethod -Uri 'https://your-domain.ngrok-free.dev/api/vehicles' -Headers @{'ngrok-skip-browser-warning'='true'}
+```
+
+Không cần npm run dev hay Metro khi chỉ dùng website đã deploy hoặc APK standalone.
+
+### 5.4. Build và upload Frontend
+
+```powershell
+cd D:\electric-motorbike-rental\frontend
+npm ci
+npm run build
+explorer .\dist
+```
+
+Tạo .htaccess trong dist nếu chưa có (lệnh PowerShell, chạy sau build):
+
+```powershell
+@'
+DirectoryIndex index.html
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.html [L]
+'@ | Set-Content -Encoding ascii .\dist\.htaccess
+```
+
+1. Mở https://dash.infinityfree.com/, chọn hosting volgo.gt.tc → File Manager → htdocs.
+2. Xóa trang mặc định index2.html nếu có; giữ các cấu hình hosting cần thiết.
+3. Upload **nội dung** dist (assets/, index.html, .htaccess, ảnh và các file khác nếu có), không upload nguyên thư mục dist, backend, node_modules hoặc .env. Khi cập nhật, upload assets mới trước index.html.
+4. Kiểm tra HTTPS https://volgo.gt.tc, nhấn Ctrl + F5; đăng nhập và tải lại một trang con để kiểm tra React Router.
+5. Nếu thay đổi code frontend hoặc API URL, build và upload lại. Khi chỉ khởi động lại ngrok với cùng domain không cần build lại.
+
+### 5.5. SePay Sandbox
+
+backend/.env (giữ khóa hiện có, không commit):
 
 ```dotenv
 SEPAY_ENV=sandbox
-SEPAY_PUBLIC_URL=https://your-current-tunnel.trycloudflare.com
+SEPAY_PUBLIC_URL=https://your-domain.ngrok-free.dev
 SEPAY_MERCHANT_ID_SANDBOX=
 SEPAY_SECRET_KEY_SANDBOX=
 SEPAY_IPN_SECRET_SANDBOX=
 ```
 
-Trên [SePay Dashboard](https://my.sepay.vn/), vào cấu hình IPN của môi trường Sandbox:
+Trên https://my.sepay.vn/, cấu hình IPN đúng môi trường:
 
 | Cấu hình | Giá trị |
 | --- | --- |
-| IPN URL | `https://your-current-tunnel.trycloudflare.com/api/payments/sepay/ipn` |
-| Auth Type | `SECRET_KEY` |
-| Secret | Trùng `SEPAY_IPN_SECRET_SANDBOX` |
-| Phương thức | POST |
+| IPN URL | https://your-domain.ngrok-free.dev/api/payments/sepay/ipn |
+| Auth Type | SECRET_KEY |
+| Secret | Trùng SEPAY_IPN_SECRET_SANDBOX |
+| Method | POST |
 
-Sau khi đổi `.env`, khởi động lại Backend. Tạo checkout từ đơn thuê với purpose `BOOKING` để thu phần tiền thuê + cọc còn thiếu; Backend xác thực IPN và ghi các khoản tương ứng. Redirect thành công không thay thế IPN. Sandbox không dùng tiền thật; Production phải dùng bộ khóa Production riêng và được kiểm thử riêng.
+Khởi động lại Backend sau khi sửa env. Checkout purpose BOOKING thu phần thuê + cọc còn thiếu; Backend xác nhận IPN hợp lệ, không dựa trên redirect success. Sandbox không chuyển tiền thật. Production dùng bộ khóa riêng và cần kiểm thử riêng; không thanh toán lại tùy tiện khi chưa đối soát IPN. Xem [Sandbox](docs/SEPAY-SANDBOX.md) và [Production](docs/SEPAY-PRODUCTION.md).
 
-### Khi chạy lại Quick Tunnel
+### 5.6. Kiểm tra lỗi truy cập
 
-1. Lấy URL HTTPS mới.
-2. Cập nhật `SEPAY_PUBLIC_URL` (không thêm /api) trong Backend.
-3. Cập nhật IPN URL trên SePay (có /api/payments/sepay/ipn).
-4. Khởi động lại Backend. Cập nhật URL API trong app nếu đang dùng Tunnel (thêm /api); nếu app dùng LAN thì không cần đổi.
-5. Kiểm tra giao dịch đang chờ trước khi thử lại; không trả tiền lần nữa chỉ vì app chưa cập nhật.
+- Ngrok inspection: http://127.0.0.1:4040. Login POST 201 chỉ xác nhận cấp token; GET /api/users/me phải trả JSON 200 để Frontend nhận quyền tài khoản. OPTIONS 204 mà không có GET: kiểm tra F12 → Network/Console, origin và CORS headers.
+- Nếu API trả HTML thay JSON: kiểm tra ngrok warning header; nếu gọi localhost từ website: kiểm tra VITE_API_URL rồi build/upload lại.
+- Nếu 502 hoặc không kết nối: kiểm tra SQL Server, NestJS, ngrok và URL Forwarding.
+- Nếu tải lại trang con 404: kiểm tra .htaccess nằm cùng index.html ở htdocs.
+- Không công khai mật khẩu demo mặc định, JWT secret, IPN secret hoặc SQL Server. Tắt Swagger công khai khi không cần. Ngrok Free có hạn mức HTTP request và dữ liệu; polling làm tiêu hao hạn mức, theo dõi tại Dashboard và https://ngrok.com/docs/pricing-limits.
 
-Quick Tunnel chỉ dùng demo ngắn hạn. Named Tunnel với tên miền riêng hoặc Backend HTTPS ổn định phù hợp triển khai lâu dài. Xem [Sandbox](docs/SEPAY-SANDBOX.md) và [Production](docs/SEPAY-PRODUCTION.md).
+### 5.7. Cloudflare Quick Tunnel (phương án dự phòng cũ)
+
+Cài theo https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/ rồi chạy:
+
+```powershell
+cloudflared tunnel --url http://localhost:3000
+```
+
+Log từng ghi nhận trong quá trình phát triển:
+
+```text
+2026-11-16T21:42:43Z INF Registered tunnel connection connIndex=0 connection=aaf844d4-788a-48c3-847b-a308d1f6b943 event=0 ip=2606:4700:a0::10 location=hkg09 protocol=quic
+```
+
+Đây là log kết nối QUIC, không phải URL hoặc bằng chứng nhận IPN. Quick Tunnel đổi URL khi tạo lại: cập nhật SEPAY_PUBLIC_URL, IPN dashboard, VITE_API_URL, build/upload web lại, đổi API mobile nếu dùng Tunnel và restart Backend. Không cần làm các bước này nếu ngrok vẫn giữ cùng URL.
 
 ## 6. Kịch bản demo
 
@@ -295,7 +396,7 @@ Nên test luồng tiền mặt trước để cô lập nghiệp vụ khỏi d�
 
 | Hiện tượng | Kiểm tra |
 | --- | --- |
-| App không kết nối Backend | Backend đang chạy, IP LAN thật, cùng Wi-Fi, cổng 3000, URL có /api |
+| App không kết nối Backend | Backend/ngrok đang chạy, API HTTPS có /api; nếu dùng LAN kiểm tra IP thật, Wi-Fi và firewall |
 | Expo Go không mở app | SDK 54 tương thích, Metro 8081, cùng mạng, quét lại QR, `npx expo start --lan -c` |
 | APK debug báo Unable to load script | APK assembleDebug của CI không phải bản standalone; dùng Expo Go hoặc EAS preview APK |
 | Expo Go không nhận push | Giới hạn SDK 53+; thông báo trong app vẫn hoạt động, push cần native build + FCM |
@@ -329,16 +430,17 @@ npx expo export --platform android
 
 CI: build/typecheck, SQL Server integration, mobile typecheck/export/prebuild/assembleDebug. Kết quả PR #100 và #101 đã đạt trước khi merge. Kiểm thử CI không thay thế kiểm thử trình duyệt, GPS, ảnh thật, thanh toán và push trên điện thoại thật.
 
-Build APK cài độc lập (cần tài khoản và cấu hình EAS):
+Build APK cài độc lập (không cần Expo Go/Metro, cần tài khoản và cấu hình EAS):
 
 ```powershell
 cd mobile
 npx eas-cli login
 npx eas-cli build:configure
+# Thiết lập EXPO_PUBLIC_API_URL trong môi trường preview của EAS (URL ngrok thật).
 npx eas-cli build --platform android --profile preview
 ```
 
-Bản preview là APK internal distribution; production profile tạo AAB. APK debug artifact trong Actions dùng cho phát triển, có thể yêu cầu Metro và không phải bản phát hành standalone.
+Bản preview là APK internal distribution; production profile tạo AAB. Xem [hướng dẫn APK](mobile/README.md) để cấu hình API build, ký APK, build local và kiểm thử 4G. Không nhúng bí mật Backend vào APK. APK debug artifact trong Actions dùng cho phát triển, có thể yêu cầu Metro và không phải bản phát hành standalone.
 
 ## 9. Tài liệu và giới hạn
 
@@ -354,4 +456,4 @@ Bản preview là APK internal distribution; production profile tạo AAB. APK d
 
 **Giới hạn triển khai:** Đồ án dùng polling thay vì WebSocket realtime; API danh sách có giới hạn. OSRM mặc định chỉ phục vụ thử nghiệm nhẹ, chưa có dẫn đường giọng nói hay giao thông trực tiếp. Push và Maps native cần cấu hình thực. Không tự chuyển khoản hoàn cọc. Không coi CI hoặc Sandbox là chứng nhận sẵn sàng Production.
 
-**Bảo mật:** Không commit `.env`, JWT, mật khẩu SQL, SePay secret, FCM service account hoặc thông tin khách hàng. Giới hạn Maps key theo package/chữ ký, dùng HTTPS và bí mật riêng cho Production. Quick Tunnel công khai Backend; chỉ sử dụng khi cần và tắt sau khi demo. Không sử dụng tài khoản demo trên hệ thống công khai lâu dài.
+**Bảo mật:** Không commit `.env`, JWT, mật khẩu SQL, SePay secret, FCM service account hoặc thông tin khách hàng. Giới hạn Maps key theo package/chữ ký, dùng HTTPS và bí mật riêng cho Production. ngrok và Quick Tunnel công khai Backend; chỉ sử dụng khi cần và tắt sau khi demo. Không sử dụng tài khoản demo trên hệ thống công khai lâu dài.

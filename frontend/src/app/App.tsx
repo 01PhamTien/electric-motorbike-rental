@@ -64,8 +64,8 @@ export function App() {
       <Route path="/operations/bookings/:id/payments" element={<RoleRoute allowed={['ADMIN','STAFF']}><PaymentsPage /></RoleRoute>} />
       <Route path="/locations" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><LocationsPage /></RoleRoute>} />
       <Route path="/maintenance" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><MaintenancePage /></RoleRoute>} />
-      <Route path="/maintenance/new" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><MaintenancePage /></RoleRoute>} />
-      <Route path="/maintenance/schedule" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><MaintenancePage /></RoleRoute>} />
+      <Route path="/maintenance/new" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><MaintenancePage action="new" /></RoleRoute>} />
+      <Route path="/maintenance/schedule" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><MaintenancePage action="schedule" /></RoleRoute>} />
       <Route path="/operating-costs" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><OperatingCostsPage /></RoleRoute>} />
       <Route path="/batteries" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><BatteriesPage /></RoleRoute>} />
       <Route path="/battery-swap/requests" element={<RoleRoute allowed={['ADMIN','STAFF']}><StaffBatterySwapRequestsPage /></RoleRoute>} />

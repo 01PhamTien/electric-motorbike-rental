@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LoadingState, SectionHeading, timeText } from '../../components/Brand';
 import { api } from '../../services/api';
+import { notifyWorkspaceUpdated, useLiveRefresh } from '../../services/liveUpdates';
 import { useAuth } from '../auth/AuthContext';
 
 type Station = { id:number; name:string; isActive:boolean };
@@ -51,22 +52,25 @@ export function VehicleTransfersPage() {
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
 
-  async function load() {
-    setLoading(true);
+  const request=useRef(0);
+  async function load(silent=false) {
+    const version=++request.current;if(!silent)setLoading(true);
     try {
       const [t,v,s]=await Promise.all([
         api.get<Transfer[]>('/vehicle-transfers'),
         api.get<Vehicle[]>(user?.role==='ADMIN'?'/vehicles/admin/all':'/vehicles'),
         api.get<Station[]>('/stations'),
       ]);
+      if(version!==request.current)return;
       setTransfers(Array.isArray(t.data)?t.data:[]);
       setVehicles(Array.isArray(v.data)?v.data:[]);
       setStations(Array.isArray(s.data)?s.data:[]);
       setError('');
-    } catch(e) {setError(errorText(e));}
-    finally {setLoading(false);}
+    } catch(e) {if(version===request.current)setError(errorText(e));}
+    finally {if(version===request.current)setLoading(false);}
   }
-  useEffect(()=>{void load();},[user?.role,user?.stationId]);
+  useEffect(()=>{void load();return()=>{request.current+=1;};},[user?.role,user?.stationId]);
+  useLiveRefresh(()=>load(true),!saving&&busyId===null);
   const sourceVehicles=useMemo(()=>vehicles.filter(v=>v.isActive&&v.status==='ACTIVE'&&(user?.role==='ADMIN'||v.stationId===user?.stationId)&&!transfers.some(t=>t.vehicleId===v.id&&['PENDING','IN_TRANSIT'].includes(t.status))),[vehicles,user,transfers]);
   const activeStations=stations.filter(s=>s.isActive);
   const visible=transfers.filter(t=>filter==='ALL'||(filter==='OPEN'&&['PENDING','IN_TRANSIT'].includes(t.status))||t.status===filter);
@@ -76,7 +80,7 @@ export function VehicleTransfersPage() {
       await api.post('/vehicle-transfers',{vehicleId:Number(vehicleId),destinationStationId:Number(destinationStationId),note:note.trim()||undefined});
       setVehicleId('');setDestinationStationId('');setNote('');
       setNotice('Đã tạo yêu cầu. Trạm đi cần xác nhận bàn giao, sau đó trạm đến mới có thể tiếp nhận.');
-      await load();
+      notifyWorkspaceUpdated();await load();
     } catch(e) {setError(errorText(e));}
     finally {setSaving(false);}
   }
@@ -88,7 +92,7 @@ export function VehicleTransfersPage() {
       if(action==='cancel') await api.patch('/vehicle-transfers/'+id+'/'+action);
       else await api.patch('/vehicle-transfers/'+id+'/'+action,payload);
       setNotice(action==='dispatch'?'Đã lưu biên bản và xác nhận bàn giao. Trạm đích có thể tiếp nhận xe.':action==='receive'?'Đã lưu biên bản tiếp nhận. Trạm hiện tại của xe đã được cập nhật.':'Đã hủy yêu cầu điều chuyển.');
-      await load();
+      notifyWorkspaceUpdated();await load();
     } catch(e) {setError(errorText(e));}
     finally {setBusyId(null);}
   }

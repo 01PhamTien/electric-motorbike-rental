@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState, LoadingState, SectionHeading, timeText } from '../../components/Brand';
 import { api } from '../../services/api';
+import { notifyWorkspaceUpdated, useLiveRefresh } from '../../services/liveUpdates';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useAuth } from '../auth/AuthContext';
 
@@ -19,18 +20,22 @@ export function StaffBatterySwapRequestsPage(){
   const [busy,setBusy]=useState<number|null>(null);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
+  const request=useRef(0);
   const load=useCallback(async(silent=false)=>{
+    const version=++request.current;
     if(!silent)setLoading(true);
     try{
-      const params=user?.stationId?{stationId:user.stationId}:{};
+      const params=user?.role==='STAFF'&&user.stationId?{stationId:user.stationId}:{};
       const [r,b]=await Promise.all([api.get('/batteries/reservations',{params}),api.get('/batteries',{params:{...params,status:'FULL'}})]);
+      if(version!==request.current)return;
       setItems(Array.isArray(r.data)?r.data:r.data?.items??[]);
       setBatteries((Array.isArray(b.data)?b.data:b.data?.items??[]).filter((x:Battery)=>x.status==='FULL'&&!x.vehicleId));
       setError('');
-    }catch(e){setError(errorText(e));}
-    finally{if(!silent)setLoading(false);}
-  },[user?.stationId]);
-  useEffect(()=>{void load();const timer=window.setInterval(()=>void load(true),15000);return()=>window.clearInterval(timer);},[load]);
+    }catch(e){if(version===request.current)setError(errorText(e));}
+    finally{if(version===request.current)setLoading(false);}
+  },[user?.role,user?.stationId]);
+  useEffect(()=>{void load();return()=>{request.current+=1;};},[load]);
+  useLiveRefresh(()=>load(true),!confirmItem&&busy===null);
   async function redeem(item:Reservation){
     const replacementBatteryId=Number(selected[item.id]);
     if(!replacementBatteryId||busy!==null)return;
@@ -40,7 +45,7 @@ export function StaffBatterySwapRequestsPage(){
       setNotice('Đã xác nhận đổi pin cho lượt giữ #'+item.id+'. Kho pin và trạng thái xe đã được cập nhật.');
       setSelected(current=>({...current,[item.id]:''}));
       setConfirmItem(null);
-      await load(true);
+      notifyWorkspaceUpdated();await load(true);
     }catch(e){setError(errorText(e));}
     finally{setBusy(null);}
   }

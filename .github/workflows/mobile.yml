@@ -1,5 +1,11 @@
 name: Mobile Android validation
 on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: 'Optional public HTTPS API URL ending in /api; otherwise configure it in the app'
+        required: false
+        type: string
   pull_request:
     paths:
       - 'mobile/**'
@@ -12,6 +18,11 @@ on:
 jobs:
   android-bundle:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.VOLTGO_API_URL || 'http://10.0.2.2:3000/api' }}
+      GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
     defaults:
       run:
         working-directory: mobile
@@ -24,7 +35,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npx expo install --check
       - run: npm run typecheck
       - run: npx expo export --platform android
@@ -38,5 +49,27 @@ jobs:
         with:
           name: voltgo-android-debug-apk
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build standalone demo APK (release bundle, test signing)
+        run: cd android && ./gradlew :app:assembleRelease
+      - name: Verify embedded JavaScript bundle and APK signature
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'assets/index.android.bundle'
+          apksigner=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$apksigner"
+          "$apksigner" verify "$apk"
+          cp "$apk" voltgo-demo.apk
+          sha256sum voltgo-demo.apk > voltgo-demo.apk.sha256
+      - name: Upload standalone demo APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: voltgo-android-standalone-demo-apk
+          path: |
+            mobile/voltgo-demo.apk
+            mobile/voltgo-demo.apk.sha256
           if-no-files-found: error
           retention-days: 14

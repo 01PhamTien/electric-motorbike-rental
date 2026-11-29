@@ -64,6 +64,14 @@ Khởi động backend trước khi chạy app. Đảm bảo backend CORS cho ph
 
 Tạo Android Maps SDK key trong Google Cloud Console, bật Maps SDK for Android và giới hạn key theo package `vn.voltgo.mobile`. Thiết lập biến môi trường `GOOGLE_MAPS_ANDROID_API_KEY` trước khi chạy/build. Không commit key vào GitHub. Nếu không có key, bản đồ có thể không hiển thị tiles; danh sách trạm và nút chỉ đường vẫn hoạt động.
 
+### Chỉ đường trong app
+
+- Vào **Bản đồ**, chọn marker hoặc trạm trong danh sách, chọn đi bộ/ô tô và bấm **Chỉ đường**. App xin vị trí hiện tại và gửi hai tọa độ tới dịch vụ định tuyến, sau đó vẽ tuyến đường thực, khoảng cách và thời gian dự kiến. Có thể mở các bước hướng dẫn và chạm một bước để xem vị trí.
+- Dùng OSRM / OpenStreetMap qua máy chủ demo FOSSGIS mặc định, chỉ phù hợp thử nghiệm nhẹ: không gọi định tuyến định kỳ, giới hạn yêu cầu trên thiết bị, hiển thị ghi công và liên kết sửa bản đồ. Máy chủ có thể lưu nhật ký yêu cầu chứa tọa độ. Không gửi JWT, thông tin tài khoản hay lịch sử thuê cho dịch vụ. Xem https://routing.openstreetmap.de/about.html.
+- Đây là xem trước tuyến và hướng dẫn từng bước, chưa có điều hướng giọng nói, tự tính lại theo GPS khi di chuyển, dữ liệu giao thông trực tiếp hay chế độ định tuyến riêng cho xe máy. Tuyến ô tô không được dùng để suy ra đường hợp lệ cho xe máy.
+- Nếu cần triển khai thật, cấu hình dịch vụ OSRM được phép sử dụng / tự vận hành bằng `EXPO_PUBLIC_ROUTING_FOOT_URL` và `EXPO_PUBLIC_ROUTING_CAR_URL` (HTTPS, URL đầy đủ đến `/route/v1/<profile>`, không thêm tọa độ). Hai endpoint phải được chuẩn bị dữ liệu đúng profile. Không nhúng khóa bí mật vào biến EXPO_PUBLIC.
+- Bản đồ nền vẫn là react-native-maps, bản APK riêng cần Google Maps Android SDK key hợp lệ. Không có GPS hoặc dịch vụ định tuyến lỗi thì hiện thông báo, không tạo đường giả.
+
 ## 4. Chạy trên Android
 
 ```powershell

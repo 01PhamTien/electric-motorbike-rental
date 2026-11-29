@@ -106,7 +106,7 @@ function Screen() {
   const [showServer,setShowServer]=useState(false);
   const [isRegister,setIsRegister]=useState(false),[authName,setAuthName]=useState(''),[authPhone,setAuthPhone]=useState('');
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
-  const [apiBaseUrl,setApiBaseUrl]=useState(process.env.EXPO_PUBLIC_API_URL||'http://10.0.2.2:3000/api'),[apiConfigBusy,setApiConfigBusy]=useState(false);
+  const [apiBaseUrl,setApiBaseUrl]=useState(process.env.EXPO_PUBLIC_API_URL||'https://recant-factsheet-fragility.ngrok-free.dev/api'),[apiConfigBusy,setApiConfigBusy]=useState(false);
   const [tab,setTab]=useState<Tab>('home'),[modal,setModal]=useState<ModalName>(null),[refreshKey,setRefreshKey]=useState(0);
   const [vehiclesLoaded,setVehiclesLoaded]=useState(false);
   const [stations,setStations]=useState<Station[]>([]),[vehicles,setVehicles]=useState<Vehicle[]>([]),[bookings,setBookings]=useState<Booking[]>([]);
@@ -576,7 +576,7 @@ function Screen() {
     <Pressable onPress={()=>setShowServer(v=>!v)}><Text style={styles.link}>{showServer?"Ẩn cấu hình máy chủ":"Cấu hình máy chủ  ⚙"}</Text></Pressable>
     {showServer&&<><Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api" autoCapitalize="none"/>
     <ActionButton title={apiConfigBusy?'Đang lưu...':'Lưu địa chỉ máy chủ'} secondary onPress={()=>void saveApiConfiguration()} disabled={apiConfigBusy}/>
-    <Text style={styles.smallCenter}>Máy ảo Android mặc định dùng 10.0.2.2. Điện thoại thật cần IP LAN của máy chủ hoặc địa chỉ HTTPS công khai.</Text></>}
+    <Text style={styles.smallCenter}>Mặc định dùng API HTTPS VoltGo. Có thể đổi sang máy chủ LAN hoặc máy ảo Android khi phát triển.</Text></>}
     {isRegister&&<Field label="Họ và tên" value={authName} onChangeText={setAuthName} placeholder="Nguyễn Văn A"/>}
     <Field label="Email" value={email} onChangeText={setEmail} placeholder="ban@example.com" keyboardType="email-address"/>
     {isRegister&&<Field label="Số điện thoại" value={authPhone} onChangeText={setAuthPhone} placeholder="09..." keyboardType="phone-pad"/>}

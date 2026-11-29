@@ -43,7 +43,7 @@ flowchart LR
 | Backend | NestJS 10, TypeORM, JWT, phân quyền theo vai trò, REST API |
 | Database | Microsoft SQL Server, migration TypeORM |
 | Thanh toán | SePay Payment Gateway, IPN, tiền mặt/chuyển khoản do nhân viên đối soát |
-| Bản đồ mobile | Google Maps (bản native cần key), GPS, OSRM/OpenStreetMap để tính tuyến |
+| Bản đồ mobile | MapLibre GL JS / OpenFreeMap trong WebView, GPS, OSRM/OpenStreetMap để tính tuyến |
 | Kiểm thử | Node test runner, SQL Server integration, GitHub Actions, Expo export/Android Gradle |
 
 ```text
@@ -212,13 +212,13 @@ Cài Expo Go tương thích SDK 54 từ [expo.dev/go](https://expo.dev/go), kế
 | --- | --- |
 | Android Emulator | `http://10.0.2.2:3000/api` |
 | Điện thoại cùng Wi-Fi | `http://192.168.1.3:3000/api` |
-| Điện thoại ngoài LAN | `https://your-domain.ngrok-free.dev/api` (thay URL thật) |
+| Điện thoại ngoài LAN | `https://recant-factsheet-fragility.ngrok-free.dev/api` (API demo hiện tại) |
 
 IP LAN chỉ là ví dụ. Chạy `ipconfig` trên máy tính để lấy IPv4 thật. Nhập URL vào **Cấu hình máy chủ** trên màn hình đăng nhập app hoặc `EXPO_PUBLIC_API_URL` trong `mobile/.env`. Giá trị lưu trong SecureStore được ưu tiên khi đã cấu hình; đăng xuất trước khi đổi máy chủ. Không dùng localhost trên điện thoại. Cho phép kết nối LAN tới cổng 3000 và Metro 8081 trong firewall phù hợp; không tắt toàn bộ firewall.
 
 Bản đồ: chọn trạm, chọn đi bộ/ô tô, bấm Chỉ đường để hiển thị tuyến, quãng đường, thời gian dự kiến và các bước. Đây không phải dẫn đường trực tiếp theo GPS hoặc định tuyến xe máy. Dịch vụ demo OSRM nhận tọa độ khi người dùng yêu cầu; không gửi tài khoản.
 
-Thông báo trong app hoạt động trên Expo Go. Push notification Android cần native/development build, EAS project ID, FCM v1 và migration push-device. Xem [mobile/README.md](mobile/README.md) để cấu hình bản native, Maps và APK/AAB.
+Thông báo trong app hoạt động trên Expo Go. Push notification Android cần native/development build, EAS project ID, FCM v1 và migration push-device. Xem [mobile/README.md](mobile/README.md) để cấu hình bản native, bản đồ OpenFreeMap và APK/AAB.
 
 ## 5. Deploy InfinityFree, ngrok và SePay
 
@@ -266,7 +266,6 @@ mobile/.env:
 
 ```dotenv
 EXPO_PUBLIC_API_URL=https://your-domain.ngrok-free.dev/api
-GOOGLE_MAPS_ANDROID_API_KEY=
 ```
 
 Thay toàn bộ hostname ví dụ bằng URL HTTPS ngrok thực tế; không thêm /api vào SEPAY_PUBLIC_URL. Không commit file .env. Địa chỉ API là cấu hình công khai, không chứa token/mật khẩu.
@@ -398,10 +397,10 @@ Nên test luồng tiền mặt trước để cô lập nghiệp vụ khỏi d�
 | --- | --- |
 | App không kết nối Backend | Backend/ngrok đang chạy, API HTTPS có /api; nếu dùng LAN kiểm tra IP thật, Wi-Fi và firewall |
 | Expo Go không mở app | SDK 54 tương thích, Metro 8081, cùng mạng, quét lại QR, `npx expo start --lan -c` |
-| APK debug báo Unable to load script | APK assembleDebug của CI không phải bản standalone; dùng Expo Go hoặc EAS preview APK |
+| APK debug báo Unable to load script | APK assembleDebug của CI không phải bản standalone; dùng artifact voltgo-android-standalone-demo-apk hoặc EAS preview APK |
 | Expo Go không nhận push | Giới hạn SDK 53+; thông báo trong app vẫn hoạt động, push cần native build + FCM |
 | Không hiển thị ảnh xe | Kiểm tra URL qua chính máy chủ API, file ảnh thực tế, tải lại ảnh trong Admin → Dòng xe nếu thiếu |
-| Bản đồ trắng | Kiểm tra quyền vị trí, mạng, Google Maps Android key ở native build |
+| Bản đồ trắng | Kiểm tra mạng và Android System WebView/WebGL; chọn Thử lại bản đồ hoặc dùng danh sách trạm |
 | Không tìm được tuyến | Kiểm tra tọa độ trạm và mạng/dịch vụ OSRM; app không vẽ tuyến giả |
 | SePay báo success nhưng đơn chưa ghi nhận | Kiểm tra Tunnel mới, URL IPN, secret, môi trường Sandbox/Production, log Backend và lịch sử IPN; không thanh toán lại tùy tiện |
 | Staff không thấy đơn | Kiểm tra trạm được phân quyền, trạng thái đơn và dữ liệu API |
@@ -430,7 +429,9 @@ npx expo export --platform android
 
 CI: build/typecheck, SQL Server integration, mobile typecheck/export/prebuild/assembleDebug. Kết quả PR #100 và #101 đã đạt trước khi merge. Kiểm thử CI không thay thế kiểm thử trình duyệt, GPS, ảnh thật, thanh toán và push trên điện thoại thật.
 
-Build APK cài độc lập (không cần Expo Go/Metro, cần tài khoản và cấu hình EAS):
+APK demo có thể tải từ [Mobile Android validation](https://github.com/01PhamTien/electric-motorbike-rental/actions/workflows/mobile.yml): chọn run thành công mới nhất trên main → artifact voltgo-android-standalone-demo-apk → voltgo-demo.apk. API mặc định là https://recant-factsheet-fragility.ngrok-free.dev/api; vẫn có thể đổi trong app. Bản này không cần Google Maps key, Expo Go hoặc Metro. Dùng khóa ký thử nghiệm, không phát hành production.
+
+Build APK ký riêng bằng EAS (cần tài khoản và cấu hình EAS):
 
 ```powershell
 cd mobile
@@ -454,6 +455,6 @@ Bản preview là APK internal distribution; production profile tạo AAB. Xem [
 - [PR #100 — Mobile và giao diện vận hành](https://github.com/01PhamTien/electric-motorbike-rental/pull/100)
 - [PR #101 — Admin/Staff](https://github.com/01PhamTien/electric-motorbike-rental/pull/101)
 
-**Giới hạn triển khai:** Đồ án dùng polling thay vì WebSocket realtime; API danh sách có giới hạn. OSRM mặc định chỉ phục vụ thử nghiệm nhẹ, chưa có dẫn đường giọng nói hay giao thông trực tiếp. Push và Maps native cần cấu hình thực. Không tự chuyển khoản hoàn cọc. Không coi CI hoặc Sandbox là chứng nhận sẵn sàng Production.
+**Giới hạn triển khai:** Đồ án dùng polling thay vì WebSocket realtime; API danh sách có giới hạn. OSRM mặc định chỉ phục vụ thử nghiệm nhẹ, chưa có dẫn đường giọng nói hay giao thông trực tiếp. Push native cần cấu hình thực; bản đồ dùng OpenFreeMap/CDN và cần Internet, không yêu cầu Google Maps key. Không tự chuyển khoản hoàn cọc. Không coi CI hoặc Sandbox là chứng nhận sẵn sàng Production.
 
-**Bảo mật:** Không commit `.env`, JWT, mật khẩu SQL, SePay secret, FCM service account hoặc thông tin khách hàng. Giới hạn Maps key theo package/chữ ký, dùng HTTPS và bí mật riêng cho Production. ngrok và Quick Tunnel công khai Backend; chỉ sử dụng khi cần và tắt sau khi demo. Không sử dụng tài khoản demo trên hệ thống công khai lâu dài.
+**Bảo mật:** Không commit `.env`, JWT, mật khẩu SQL, SePay secret, FCM service account hoặc thông tin khách hàng. dùng HTTPS và bí mật riêng cho Production. ngrok và Quick Tunnel công khai Backend; chỉ sử dụng khi cần và tắt sau khi demo. Không sử dụng tài khoản demo trên hệ thống công khai lâu dài.

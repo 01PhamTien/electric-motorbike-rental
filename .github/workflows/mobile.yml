@@ -21,8 +21,7 @@ jobs:
     permissions:
       contents: read
     env:
-      EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.VOLTGO_API_URL || 'http://10.0.2.2:3000/api' }}
-      GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
+      EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.VOLTGO_API_URL || 'https://recant-factsheet-fragility.ngrok-free.dev/api' }}
     defaults:
       run:
         working-directory: mobile

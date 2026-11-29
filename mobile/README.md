@@ -21,10 +21,10 @@ Việc đổi pin vật lý vẫn do nhân viên thực hiện trên website; �
 
 ## Yêu cầu
 
-- Node.js 20+ và npm.
+- Node.js 22 LTS (môi trường CI) và npm.
 - Android Studio + Android SDK hoặc điện thoại Android thật.
 - Backend VoltGo đang chạy và SQL Server đã được migrate.
-- Google Maps Android API key để hiển thị bản đồ Google trong bản build native (danh sách trạm và mở chỉ đường vẫn có thể dùng nếu chưa cấu hình bản đồ).
+- Google Maps Android API key để hiển thị bản đồ Google trong bản build native (cấu hình key trước khi kiểm thử native map).
 - EAS account/project để tạo APK và bật Expo push notifications.
 
 ## 1. Cài đặt
@@ -33,8 +33,9 @@ Tại PowerShell:
 
 ```powershell
 cd D:\electric-motorbike-rental
-git checkout main
-git pull origin main
+git status
+git switch main
+git pull --ff-only origin main
 cd mobile
 npm install
 ```
@@ -46,7 +47,7 @@ Nếu đang làm trên nhánh phát triển chưa merge, checkout nhánh tương
 Tạo file local:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 Sửa `.env`:
@@ -58,11 +59,11 @@ Sửa `.env`:
 
 Không dùng `localhost` trên điện thoại thật vì localhost lúc đó là chính điện thoại. Chỉ dùng HTTP local khi phát triển; build phát hành cần HTTPS.
 
-Khởi động backend trước khi chạy app. Đảm bảo backend CORS cho phép origin của Expo nếu có cấu hình allowlist.
+Khởi động backend trước khi chạy app. Native app không chịu CORS trình duyệt; kiểm tra địa chỉ API, mạng LAN và firewall. Expo Go và Metro phải kết nối được với nhau, kể cả khi API dùng Tunnel.
 
 ## 3. Google Maps
 
-Tạo Android Maps SDK key trong Google Cloud Console, bật Maps SDK for Android và giới hạn key theo package `vn.voltgo.mobile`. Thiết lập biến môi trường `GOOGLE_MAPS_ANDROID_API_KEY` trước khi chạy/build. Không commit key vào GitHub. Nếu không có key, bản đồ có thể không hiển thị tiles; danh sách trạm và nút chỉ đường vẫn hoạt động.
+Tạo Android Maps SDK key trong Google Cloud Console, bật Maps SDK for Android và giới hạn key theo package `vn.voltgo.mobile`. Thiết lập biến môi trường `GOOGLE_MAPS_ANDROID_API_KEY` trước khi chạy/build. Không commit key vào GitHub. Nếu không có key, bản đồ có thể không hiển thị tiles; không coi bản native chưa có key là đã kiểm thử bản đồ.
 
 ### Chỉ đường trong app
 
@@ -75,14 +76,14 @@ Tạo Android Maps SDK key trong Google Cloud Console, bật Maps SDK for Androi
 ## 4. Chạy trên Android
 
 ```powershell
-npx expo start
+npx expo start --lan -c
 ```
 
 - Nhấn `a` để mở Android Emulator.
 - Hoặc quét QR bằng Expo Go tương thích SDK 54.
 - Sau khi đổi `.env`, khởi động lại Expo với cache sạch: `npx expo start -c`.
 
-Một số module native như Maps/WebView/Notifications cần development build tương thích; nếu Expo Go hiện lỗi native module, tạo development build bằng EAS.
+Expo Go SDK 54 hỗ trợ chạy giao diện và thông báo trong app. Remote push trên Android không được hỗ trợ trong Expo Go từ SDK 53; dùng native build nếu cần push. Debug APK CI (assembleDebug) có thể không chứa JS bundle và báo Unable to load script khi chạy độc lập; không dùng artifact này thay cho APK preview.
 
 ## 5. Bật push notification và chuẩn bị APK
 
@@ -124,7 +125,10 @@ Chỉ chạy migration còn pending; không chạy seed lại. Migration mới: 
 
 Nếu chưa chạy migration này, các chức năng khác của mobile vẫn hoạt động, nhưng đăng ký push token sẽ trả lỗi. Trung tâm thông báo trong app vẫn đọc dữ liệu từ API hiện có.
 
-## 7. Đồng bộ giao diện và ảnh xe
+## 7. Giao diện, thông báo và đồng bộ ảnh xe
+
+- Giao diện nhỏ gọn, icon và màu theo nghiệp vụ: xanh lá thương hiệu, xanh dương bản đồ/thanh toán, cam đổi pin/chờ xử lý, tím đơn thuê, đỏ cảnh báo.
+- Thông báo dạng danh sách hai dòng, nhóm theo ngày, lọc chưa đọc, mở chi tiết và liên kết đơn thuê. Số chưa đọc lấy từ API; danh sách hiện tối đa 100 thông báo gần nhất.
 
 - Mobile tự tải dữ liệu qua API mỗi 12 giây khi đang mở ứng dụng, và kiểm tra lại khi quay về từ nền. Không cần bấm làm mới liên tục; vẫn có thể kéo để làm mới danh sách.
 - Chi tiết đơn thuê tự cập nhật thanh toán, trạng thái, lịch sử và yêu cầu hỗ trợ. Khi đang ở cổng SePay, ứng dụng chỉ tự quay về chi tiết đơn nếu API xác nhận đã thu đủ tiền thuê và cọc; màn hình thành công của SePay không thay thế IPN.
@@ -139,7 +143,7 @@ npm run typecheck
 npx expo export --platform android
 ```
 
-CI thực hiện typecheck và Android bundle. CI không thay thế kiểm thử GPS, Maps key, SePay Sandbox/IPN, quyền thông báo và cài APK trên thiết bị Android thật.
+CI thực hiện kiểm tra phiên bản Expo, typecheck, Android bundle, native prebuild và assembleDebug. CI không thay thế kiểm thử GPS, Maps key, SePay Sandbox/IPN, quyền thông báo và cài APK trên thiết bị Android thật.
 
 ## Lưu ý
 

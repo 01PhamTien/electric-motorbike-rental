@@ -4,6 +4,7 @@ import { AppIcon } from '../components/AppIcon';
 import { Brand } from '../components/Brand';
 import { useAuth } from '../features/auth/AuthContext';
 import { api } from '../services/api';
+import { iconTone, WORKSPACE_UPDATED } from '../services/liveUpdates';
 
 type NavItem={to:string;label:string;icon:string;end?:boolean};
 type NavGroup={title:string;items:NavItem[]};
@@ -17,7 +18,7 @@ const staffGroups:NavGroup[]=[
 const adminGroups:NavGroup[]=[
  {title:'TỔNG QUAN',items:[{to:'/admin',label:'Dashboard',icon:'chart',end:true},{to:'/admin/dashboard',label:'Báo cáo & phân tích',icon:'receipt'}]},
  {title:'QUẢN LÝ HỆ THỐNG',items:[{to:'/admin/vehicles',label:'Đội xe',icon:'bike'},{to:'/admin/models',label:'Dòng xe',icon:'car'},{to:'/admin/stations',label:'Trạm xe',icon:'store'},{to:'/admin/staff',label:'Nhân sự',icon:'users'},{to:'/admin/customers',label:'Khách hàng',icon:'user'},{to:'/admin/vouchers',label:'Voucher',icon:'ticket'}]},
- {title:'VẬN HÀNH',items:[{to:'/operations',label:'Tổng quan vận hành',icon:'home',end:true},{to:'/operations/bookings',label:'Đơn thuê & bàn giao',icon:'clipboard'},{to:'/operations/calendar',label:'Lịch xe & bảo dưỡng',icon:'calendar'},{to:'/battery-swap/requests',label:'Yêu cầu đổi pin',icon:'battery'},{to:'/admin/staff-schedules',label:'Lịch phân ca',icon:'calendar'},{to:'/admin/staff-presence',label:'Nhân viên đang trực',icon:'users'},{to:'/maintenance',label:'Bảo dưỡng',icon:'wrench'},{to:'/vehicle-transfers',label:'Điều chuyển xe',icon:'truck'},{to:'/batteries',label:'Kho pin & đổi pin',icon:'battery'},{to:'/issues',label:'Sự cố',icon:'alert'},{to:'/operating-costs',label:'Chi phí vận hành',icon:'receipt'},{to:'/locations',label:'Bản đồ vị trí xe',icon:'map'}]},
+ {title:'VẬN HÀNH',items:[{to:'/operations',label:'Tổng quan vận hành',icon:'home',end:true},{to:'/operations/requests',label:'Yêu cầu đặt xe',icon:'clipboard'},{to:'/operations/pickups',label:'Bàn giao xe',icon:'bike'},{to:'/operations/returns',label:'Thuê & nhận trả xe',icon:'bike'},{to:'/operations/bookings',label:'Tất cả đơn thuê',icon:'clipboard'},{to:'/operations/calendar',label:'Lịch xe & bảo dưỡng',icon:'calendar'},{to:'/battery-swap/requests',label:'Yêu cầu đổi pin',icon:'battery'},{to:'/admin/staff-schedules',label:'Lịch phân ca',icon:'calendar'},{to:'/admin/staff-presence',label:'Nhân viên đang trực',icon:'users'},{to:'/maintenance',label:'Bảo dưỡng',icon:'wrench'},{to:'/vehicle-transfers',label:'Điều chuyển xe',icon:'truck'},{to:'/batteries',label:'Kho pin & đổi pin',icon:'battery'},{to:'/issues',label:'Sự cố',icon:'alert'},{to:'/operating-costs',label:'Chi phí vận hành',icon:'receipt'},{to:'/locations',label:'Bản đồ vị trí xe',icon:'map'}]},
  {title:'KIỂM SOÁT',items:[{to:'/admin/audit-logs',label:'Nhật ký hệ thống',icon:'shield'}]}
 ];
 const routeTitles:[string,string][]=[
@@ -43,9 +44,10 @@ export function MainLayout(){
  useEffect(()=>{
   setUnread(0);setCounts({});
   if(!loggedIn)return;
-  let active=true,running=false;
+  let active=true,running=false,pending=false;
   const refresh=async()=>{
-   if(!active||running||document.hidden)return;
+   if(!active||document.hidden)return;
+   if(running){pending=true;return;}
    running=true;
    try{
     const tasks:Promise<unknown>[]=[loadUnread().then(value=>{if(active)setUnread(value);})];
@@ -66,18 +68,19 @@ export function MainLayout(){
      }));
     }
     await Promise.allSettled(tasks);
-   }finally{running=false;}
+   }finally{running=false;if(pending&&active){pending=false;void refresh();}}
   };
   void refresh();
   const id=window.setInterval(()=>void refresh(),15000);
   const onVisibility=()=>{if(!document.hidden)void refresh();};
   document.addEventListener('visibilitychange',onVisibility);
-  return()=>{active=false;window.clearInterval(id);document.removeEventListener('visibilitychange',onVisibility);};
- },[loggedIn,management,user?.email,user?.stationId,loadUnread]);
+  window.addEventListener(WORKSPACE_UPDATED,onVisibility);
+  return()=>{active=false;window.clearInterval(id);document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener(WORKSPACE_UPDATED,onVisibility);};
+ },[loggedIn,management,user?.id,user?.stationId,loadUnread]);
  useEffect(()=>{setMobileOpen(false);setAccountOpen(false);},[location.pathname]);
  const pageTitle=routeTitles.find(([path])=>path==='/admin'?location.pathname==='/admin':location.pathname===path||location.pathname.startsWith(path))?.[1]||'Không gian làm việc';
- const navClass=({isActive}:{isActive:boolean})=>'group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition '+(isActive?'bg-[#edf6ef] text-[#176b4e]':'text-[#64776d] hover:bg-[#f5f8f5] hover:text-[#203b34]');
- const renderNav=(items:NavItem[])=><>{items.map(item=><NavLink key={item.to} to={item.to} end={Boolean(item.end)} className={navClass}><AppIcon name={item.icon} size={17} className="shrink-0 opacity-80"/><span className="min-w-0 flex-1">{item.label}</span>{(counts[item.to]||0)>0&&<span title="Công việc chưa xử lý" aria-label={counts[item.to]+" công việc chưa xử lý"} className="shrink-0 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{counts[item.to]>99?"99+":counts[item.to]}</span>}</NavLink>)}</>;
+ const navClass=({isActive}:{isActive:boolean})=>'group flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-semibold transition '+(isActive?'bg-[#edf6ef] text-[#176b4e]':'text-[#64776d] hover:bg-[#f5f8f5] hover:text-[#203b34]');
+ const renderNav=(items:NavItem[])=><>{items.map(item=><NavLink key={item.to} to={item.to} end={Boolean(item.end)} className={navClass}><span className={"flex h-7 w-7 shrink-0 items-center justify-center rounded-md "+iconTone(item.icon)}><AppIcon name={item.icon} size={16}/></span><span className="min-w-0 flex-1">{item.label}</span>{(counts[item.to]||0)>0&&<span title="Công việc chưa xử lý" aria-label={counts[item.to]+" công việc chưa xử lý"} className="shrink-0 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{counts[item.to]>99?"99+":counts[item.to]}</span>}</NavLink>)}</>;
  const accountMenu=<div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-2xl border border-[#e5ece6] bg-white p-2 shadow-[0_16px_44px_rgba(30,65,48,.12)]">
   <div className="border-b border-[#edf1ed] px-3 py-3"><p className="truncate text-sm font-bold text-[#203b34]">{user?.fullName}</p><p className="mt-1 truncate text-xs text-[#78877f]">{user?.email}</p><p className="mt-2 text-[10px] font-bold uppercase tracking-wider text-[#16865f]">{roleLabel}</p></div>
   <Link to="/profile" onClick={closeMenus} className="mt-2 flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-[#40594d] hover:bg-[#f5f8f5]"><AppIcon name="user" size={16}/>Hồ sơ & bảo mật</Link>
@@ -89,19 +92,19 @@ export function MainLayout(){
  </div>;
 
  if(management){
-  return <div className="min-h-screen bg-[#f7f9f7] text-[#203b34]">
-   <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col border-r border-[#e7ede8] bg-white px-4 pb-5 pt-6 lg:flex">
-    <div className="mb-8 px-2"><Brand to={homePath}/></div>
-    <div className="mb-6 rounded-2xl border border-[#e7eee8] bg-[#f8fbf8] p-4"><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#16865f]">{role==='ADMIN'?'ADMIN WORKSPACE':'STAFF WORKSPACE'}</p><p className="mt-2 text-sm font-bold text-[#29483b]">{role==='ADMIN'?'Quản trị toàn hệ thống':'Trung tâm vận hành'}</p><p className="mt-1 text-xs leading-5 text-[#7a8980]">{role==='ADMIN'?'Quản lý nguồn lực và hiệu quả VoltGo':'Theo dõi công việc và hoạt động tại trạm'}</p></div>
-    <nav className="min-h-0 flex-1 space-y-6 overflow-y-auto pr-1" aria-label="Điều hướng nội bộ">
+  return <div className="min-h-screen bg-slate-50 text-slate-800">
+   <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col border-r border-[#e7ede8] bg-white px-3 pb-3 pt-4 lg:flex">
+    <div className="mb-4 px-2"><Brand to={homePath}/></div>
+    <div className={"mb-3 rounded-xl border border-slate-200 p-3 "+(role==="ADMIN"?"bg-violet-50":"bg-sky-50")}><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#16865f]">{role==='ADMIN'?'ADMIN WORKSPACE':'STAFF WORKSPACE'}</p><p className="mt-2 text-sm font-bold text-[#29483b]">{role==='ADMIN'?'Quản trị toàn hệ thống':'Trung tâm vận hành'}</p><p className="mt-1 text-xs leading-5 text-[#7a8980]">{role==='ADMIN'?'Quản lý nguồn lực và hiệu quả VoltGo':'Theo dõi công việc và hoạt động tại trạm'}</p></div>
+    <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1" aria-label="Điều hướng nội bộ">
      {groups.map(group=><section key={group.title}><p className="mb-2 px-3 text-[10px] font-bold tracking-[.15em] text-[#a0aca4]">{group.title}</p><div className="space-y-1">{renderNav(group.items)}</div></section>)}
     </nav>
-    <div className="mt-4 border-t border-[#edf1ed] px-2 pt-4"><div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-[#26966c]"/><span className="text-xs font-semibold text-[#587064]">VoltGo · Hệ thống hoạt động</span></div><p className="mt-2 text-[10px] text-[#a0aca4]">© {new Date().getFullYear()} VoltGo Mobility</p></div>
+    <div className="mt-2 border-t border-slate-100 px-2 pt-2"><div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-slate-400"/><span className="text-xs font-semibold text-slate-500">VoltGo · Cổng nội bộ</span></div><p className="mt-2 text-[10px] text-[#a0aca4]">© {new Date().getFullYear()} VoltGo Mobility</p></div>
    </aside>
    {mobileOpen&&<div className="fixed inset-0 z-50 lg:hidden"><button aria-label="Đóng menu" onClick={()=>setMobileOpen(false)} className="absolute inset-0 bg-[#152b22]/30"/><aside className="absolute inset-y-0 left-0 flex w-[min(86vw,310px)] flex-col overflow-y-auto bg-white p-5 shadow-2xl"><div className="mb-7 flex items-center justify-between"><Brand to={homePath}/><button onClick={()=>setMobileOpen(false)} className="rounded-xl p-2 text-[#63756a]" aria-label="Đóng"><AppIcon name="close"/></button></div>{groups.map(group=><section key={group.title} className="mb-6"><p className="mb-2 px-3 text-[10px] font-bold tracking-widest text-[#a0aca4]">{group.title}</p><div className="space-y-1">{renderNav(group.items)}</div></section>)}</aside></div>}
    <div className="min-h-screen lg:pl-[248px]">
     <header className="sticky top-0 z-30 border-b border-[#e7ede8] bg-white/90 backdrop-blur-xl">
-     <div className="flex h-[68px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-9">
+     <div className="flex h-[60px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-9">
       <div className="flex min-w-0 items-center gap-3">
        <button onClick={()=>setMobileOpen(true)} className="rounded-xl border border-[#e5ece6] bg-white p-2.5 text-[#52695c] lg:hidden" aria-label="Mở menu"><AppIcon name="menu"/></button>
        <div className="min-w-0"><p className="truncate text-[10px] font-bold tracking-[.14em] text-[#9aa79f]">{role==='ADMIN'?'KHÔNG GIAN QUẢN TRỊ':'KHÔNG GIAN VẬN HÀNH'}</p><h1 className="truncate text-sm font-bold text-[#203b34] sm:text-base">{pageTitle}</h1></div>
@@ -112,7 +115,7 @@ export function MainLayout(){
       </div>
      </div>
     </header>
-    <main className="min-h-[calc(100vh-68px)]"><Outlet/></main>
+    <main className="min-h-[calc(100vh-60px)]"><Outlet/></main>
     <footer className="border-t border-[#e7ede8] bg-white/70 px-5 py-5 text-xs text-[#91a097] sm:px-9"><div className="flex flex-wrap justify-between gap-2"><span>© {new Date().getFullYear()} VoltGo · Cổng nội bộ</span><span>{role==='ADMIN'?'Quản trị toàn hệ thống':'Vận hành theo trạm'}</span></div></footer>
    </div>
   </div>;

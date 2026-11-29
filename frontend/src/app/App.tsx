@@ -70,6 +70,12 @@ export function App() {
       <Route path="/batteries" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><BatteriesPage /></RoleRoute>} />
       <Route path="/battery-swap/requests" element={<RoleRoute allowed={['ADMIN','STAFF']}><StaffBatterySwapRequestsPage /></RoleRoute>} />
       <Route path="/operations" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><OperationsPage /></RoleRoute>} />
+      <Route path="/operations/bookings" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><OperationsPage section="bookings" /></RoleRoute>} />
+      <Route path="/operations/requests" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><OperationsPage section="bookings" fixedStatus="PENDING" /></RoleRoute>} />
+      <Route path="/operations/pickups" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><OperationsPage section="bookings" fixedStatus="CONFIRMED" /></RoleRoute>} />
+      <Route path="/operations/returns" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><OperationsPage section="bookings" fixedStatus="RENTING" /></RoleRoute>} />
+      <Route path="/operations/calendar" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><OperationsPage section="calendar" /></RoleRoute>} />
+      <Route path="/operations/shift" element={<RoleRoute allowed={['STAFF']}><OperationsPage section="shift" /></RoleRoute>} />
       <Route path="/operations/bookings/:id/schedule" element={<RoleRoute allowed={['ADMIN','STAFF']}><BookingScheduleEditPage /></RoleRoute>} />
       <Route path="/operations/handover/:handoverBookingId/:handoverKind" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><OperationsPage /></RoleRoute>} />
       <Route path="/vehicle-transfers" element={<RoleRoute allowed={['ADMIN', 'STAFF']}><VehicleTransfersPage /></RoleRoute>} />

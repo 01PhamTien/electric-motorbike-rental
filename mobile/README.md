@@ -24,7 +24,7 @@ Việc đổi pin vật lý vẫn do nhân viên thực hiện trên website; �
 - Node.js 22 LTS (môi trường CI) và npm.
 - Android Studio + Android SDK hoặc điện thoại Android thật.
 - Backend VoltGo đang chạy và SQL Server đã được migrate.
-- Google Maps Android API key để hiển thị bản đồ Google trong bản build native (cấu hình key trước khi kiểm thử native map).
+- Bản đồ MapLibre GL JS / OpenFreeMap trong WebView, không cần Google Maps Android API key. Cần Internet và Android System WebView hỗ trợ WebGL.
 - EAS account/project để tạo APK và bật Expo push notifications.
 
 ## 1. Cài đặt
@@ -54,16 +54,16 @@ Sửa `.env`:
 
 - Android Emulator: `EXPO_PUBLIC_API_URL=http://10.0.2.2:3000/api`
 - Điện thoại thật: dùng IP LAN của máy chạy backend, ví dụ `http://192.168.1.10:3000/api`; điện thoại và máy tính phải cùng mạng Wi-Fi, Windows Firewall phải cho phép cổng backend.
-- Truy cập qua Internet (deploy hiện tại): dùng URL HTTPS ngrok cố định, ví dụ `https://your-domain.ngrok-free.dev/api`. Thay domain thật. Cloudflare Quick Tunnel chỉ là phương án dự phòng.
+- Truy cập qua Internet (deploy hiện tại): dùng URL HTTPS ngrok cố định, ví dụ `https://recant-factsheet-fragility.ngrok-free.dev/api`. Thay domain thật. Cloudflare Quick Tunnel chỉ là phương án dự phòng.
 - Có thể thay đổi địa chỉ API trong mục Cấu hình máy chủ trên màn hình đăng nhập; địa chỉ được lưu trong SecureStore. Để tránh gửi phiên đăng nhập tới máy chủ khác, cần đăng xuất trước khi đổi máy chủ. Máy chủ ngoài mạng nội bộ bắt buộc dùng HTTPS.
 
 Không dùng `localhost` trên điện thoại thật vì localhost lúc đó là chính điện thoại. Chỉ dùng HTTP local khi phát triển; build phát hành cần HTTPS.
 
 Khởi động backend trước khi chạy app. Native app không chịu CORS trình duyệt; kiểm tra địa chỉ API, mạng LAN và firewall. Expo Go và Metro phải kết nối được với nhau, kể cả khi API dùng Tunnel.
 
-## 3. Google Maps
+## 3. Bản đồ OpenFreeMap — không cần Google Maps key
 
-Tạo Android Maps SDK key trong Google Cloud Console, bật Maps SDK for Android và giới hạn key theo package `vn.voltgo.mobile`. Thiết lập biến môi trường `GOOGLE_MAPS_ANDROID_API_KEY` trước khi chạy/build. Không commit key vào GitHub. Nếu không có key, bản đồ có thể không hiển thị tiles; không coi bản native chưa có key là đã kiểm thử bản đồ.
+Bản APK cũ dùng Google Maps native và có thể văng khi thiếu API key. Bản sửa dùng MapLibre GL JS phiên bản cố định 5.6.0 trong WebView, style Liberty của OpenFreeMap. Không khởi tạo Google Maps native; không cần Google Cloud hay Maps key. Thư viện bản đồ được tải qua CDN HTTPS, dữ liệu nền từ OpenFreeMap; máy chủ có thể nhận địa chỉ IP và vùng bản đồ đang xem. Không gửi JWT hoặc thông tin tài khoản vào WebView. Nếu WebGL, CDN hoặc tile server không hoạt động, app vẫn hiển thị danh sách trạm, tìm kiếm, chọn trạm, tính tuyến và mở chỉ đường ngoài ứng dụng; có nút thử lại bản đồ.
 
 ### Chỉ đường trong app
 
@@ -71,7 +71,7 @@ Tạo Android Maps SDK key trong Google Cloud Console, bật Maps SDK for Androi
 - Dùng OSRM / OpenStreetMap qua máy chủ demo FOSSGIS mặc định, chỉ phù hợp thử nghiệm nhẹ: không gọi định tuyến định kỳ, giới hạn yêu cầu trên thiết bị, hiển thị ghi công và liên kết sửa bản đồ. Máy chủ có thể lưu nhật ký yêu cầu chứa tọa độ. Không gửi JWT, thông tin tài khoản hay lịch sử thuê cho dịch vụ. Xem https://routing.openstreetmap.de/about.html.
 - Đây là xem trước tuyến và hướng dẫn từng bước, chưa có điều hướng giọng nói, tự tính lại theo GPS khi di chuyển, dữ liệu giao thông trực tiếp hay chế độ định tuyến riêng cho xe máy. Tuyến ô tô không được dùng để suy ra đường hợp lệ cho xe máy.
 - Nếu cần triển khai thật, cấu hình dịch vụ OSRM được phép sử dụng / tự vận hành bằng `EXPO_PUBLIC_ROUTING_FOOT_URL` và `EXPO_PUBLIC_ROUTING_CAR_URL` (HTTPS, URL đầy đủ đến `/route/v1/<profile>`, không thêm tọa độ). Hai endpoint phải được chuẩn bị dữ liệu đúng profile. Không nhúng khóa bí mật vào biến EXPO_PUBLIC.
-- Bản đồ nền vẫn là react-native-maps, bản APK riêng cần Google Maps Android SDK key hợp lệ. Không có GPS hoặc dịch vụ định tuyến lỗi thì hiện thông báo, không tạo đường giả.
+- Bản đồ nền MapLibre/OpenFreeMap không yêu cầu key. Không có GPS hoặc dịch vụ định tuyến lỗi thì hiện thông báo, không tạo đường giả.
 
 ## 4. Chạy trên Android
 
@@ -105,7 +105,7 @@ Cấu hình biến môi trường EAS **preview** trên https://expo.dev/ → pr
 npx eas-cli env:create --environment preview --name EXPO_PUBLIC_API_URL --value "https://your-domain.ngrok-free.dev/api" --visibility plaintext
 ```
 
-Đổi domain ví dụ thành URL ngrok thật. Nếu biến đã tồn tại, sửa trên Dashboard thay vì tạo lại. Đặt GOOGLE_MAPS_ANDROID_API_KEY trong môi trường preview nếu có; key Android Maps phải được giới hạn theo package và SHA-1 chứng chỉ ký APK (key được nhúng trong APK, không coi là bí mật server). File .env local bị gitignore nên không dựa vào việc nó được tải lên EAS. Không đưa JWT secret, SePay secret hay mật khẩu SQL vào app.
+Đây là URL ngrok demo hiện tại; thay nếu địa chỉ triển khai thay đổi. Nếu biến đã tồn tại, sửa trên Dashboard thay vì tạo lại. Không cần biến GOOGLE_MAPS_ANDROID_API_KEY. File .env local bị gitignore nên không dựa vào việc nó được tải lên EAS. Không đưa JWT secret, SePay secret hay mật khẩu SQL vào app.
 
 ```powershell
 npx eas-cli build --platform android --profile preview
@@ -113,11 +113,15 @@ npx eas-cli build --platform android --profile preview
 
 Lần đầu, cho phép EAS tạo Android keystore riêng cho project nếu chưa có, lưu thông tin ký an toàn. Preview tạo APK, production tạo AAB dùng cho Play Store. APK preview chứa JS bundle, chạy không cần Expo Go, Metro hoặc PC chạy frontend. Vẫn cần Backend, SQL Server và ngrok online.
 
-Khi EAS build thành công, tải APK từ link build details, chuyển qua điện thoại và cài. Nếu chữ ký khác bản cũ, cần gỡ bản cũ trước khi cài (mất cấu hình local). Nếu URL mặc định chưa đúng, ở màn hình đăng nhập mở Cấu hình máy chủ → nhập URL HTTPS ngrok thật kết thúc /api. Địa chỉ đã lưu được ưu tiên hơn URL nhúng.
+Khi EAS build thành công, tải APK từ link build details, chuyển qua điện thoại và cài. Nếu chữ ký khác bản cũ, cần gỡ bản cũ trước khi cài (mất cấu hình local). APK CI mặc định dùng https://recant-factsheet-fragility.ngrok-free.dev/api. Nếu URL mặc định chưa đúng, ở màn hình đăng nhập mở Cấu hình máy chủ → nhập URL HTTPS ngrok thật kết thúc /api. Địa chỉ đã lưu được ưu tiên hơn URL nhúng.
 
-### 5.2. Build demo local trên Windows (không cần EAS)
+### 5.2. APK demo GitHub Actions (không cần EAS)
 
-Cần Android Studio, JDK 17, Android SDK đúng phiên bản Expo, ANDROID_HOME và JAVA_HOME. Tại mobile, đặt EXPO_PUBLIC_API_URL thật trong .env, cấu hình Maps nếu có:
+Mở [Mobile Android validation](https://github.com/01PhamTien/electric-motorbike-rental/actions/workflows/mobile.yml), chọn run thành công mới nhất trên main, tải artifact voltgo-android-standalone-demo-apk, giải nén voltgo-demo.apk. API mặc định đã nhúng địa chỉ demo hiện tại; khi chạy thủ công có thể nhập api_url hoặc đặt repository variable VOLTGO_API_URL. APK CI dùng khóa thử nghiệm và artifact có hạn 14 ngày. Không dùng bản debug cần Metro. Khi chữ ký khác, gỡ APK cũ trước khi cài lại; dữ liệu SQL Server không bị xóa.
+
+### 5.2b. Build demo local trên Windows (không cần EAS)
+
+Cần Android Studio, JDK 17, Android SDK đúng phiên bản Expo, ANDROID_HOME và JAVA_HOME. Tại mobile, đặt EXPO_PUBLIC_API_URL thật trong .env:
 
 ```powershell
 npm ci
@@ -134,7 +138,7 @@ Bản Gradle release của template Expo mặc định dùng khóa debug khi ch�
 
 Push cần EAS project ID, Firebase FCM v1, Google Services config phù hợp và service account được cấu hình trong EAS credentials; xem https://docs.expo.dev/push-notifications/fcm-credentials/. Backend cần migration push-device và Internet outbound đến https://exp.host. Nếu chưa cấu hình, chỉ dùng thông báo trong app (polling), không coi push đã hoạt động.
 
-Kiểm thử APK thật: tắt Metro, chuyển điện thoại sang 4G/5G, nhập API HTTPS, đăng nhập Customer, xem xe/ảnh/trạm, đặt xe, thanh toán Sandbox qua IPN, kiểm tra thông báo và trạng thái đồng bộ với web. Maps native cần key đúng chữ ký; kiểm tra quyền GPS và bản đồ. Không dùng ADMIN/STAFF để đăng nhập app.
+Kiểm thử APK thật: tắt Metro, chuyển điện thoại sang 4G/5G, nhập API HTTPS, đăng nhập Customer, xem xe/ảnh/trạm, đặt xe, thanh toán Sandbox qua IPN, kiểm tra thông báo và trạng thái đồng bộ với web. Kiểm tra quyền GPS, kéo/zoom bản đồ, chọn trạm, tuyến OSRM, mất mạng và mở lại bản đồ. Không dùng ADMIN/STAFF để đăng nhập app.
 
 Tạo AAB phát hành khi đã cấu hình đầy đủ môi trường production và signing:
 
@@ -176,11 +180,11 @@ npm run typecheck
 npx expo export --platform android
 ```
 
-CI thực hiện kiểm tra phiên bản Expo, typecheck, Android bundle, native prebuild và assembleDebug. CI không thay thế kiểm thử GPS, Maps key, SePay Sandbox/IPN, quyền thông báo và cài APK trên thiết bị Android thật.
+CI thực hiện kiểm tra phiên bản Expo, typecheck, Android bundle, native prebuild và assembleDebug. CI không thay thế kiểm thử GPS, WebView/WebGL, SePay Sandbox/IPN, quyền thông báo và cài APK trên thiết bị Android thật.
 
 ## Lưu ý
 
 - Chỉ đăng nhập tài khoản CUSTOMER; ADMIN/STAFF tiếp tục quản lý trên website.
-- Không ghi token JWT, mật khẩu, SePay secret hoặc Google Maps key vào log/repository.
+- Không ghi token JWT, mật khẩu, SePay secret hoặc thông tin khóa ký vào log/repository.
 - SePay chỉ xác nhận thanh toán khi backend nhận IPN hợp lệ; việc quay lại từ cổng thanh toán không tự chứng minh đã thu tiền.
 - Ứng dụng không tự thực hiện chuyển khoản hoàn cọc.

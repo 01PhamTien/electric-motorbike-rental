@@ -11,7 +11,7 @@ SEPAY_ENV=sandbox
 SEPAY_MERCHANT_ID_SANDBOX=
 SEPAY_SECRET_KEY_SANDBOX=
 SEPAY_IPN_SECRET_SANDBOX=
-SEPAY_PUBLIC_URL=https://your-current-tunnel.trycloudflare.com
+SEPAY_PUBLIC_URL=https://your-domain.ngrok-free.dev
 ```
 
 - `SEPAY_MERCHANT_ID_SANDBOX` and `SEPAY_SECRET_KEY_SANDBOX`: copy the Sandbox credentials from SePay Dashboard → Cổng thanh toán → Đăng ký → Bắt đầu ngay → Sandbox.
@@ -27,7 +27,7 @@ The legacy unsuffixed Sandbox variables are supported as fallbacks only. `SEPAY_
 3. Choose Sandbox and copy the Merchant ID and Secret Key immediately. SePay displays the merchant Secret Key only once.
 4. Configure IPN URL as `https://<public-api-host>/api/payments/sepay/ipn` (adjust the API global prefix if deployment differs).
 5. Set IPN authentication to `SECRET_KEY` and configure the same value as `SEPAY_IPN_SECRET_SANDBOX`.
-6. Use HTTPS. Local development can run `cloudflared tunnel --url http://localhost:3000`. If the Quick Tunnel URL changes, update both `SEPAY_PUBLIC_URL` and the dashboard IPN URL, restart the backend, and update the mobile API URL only if it uses the tunnel.
+6. Use HTTPS. The current demo uses `ngrok http 3000` with the account's assigned HTTPS dev domain; the website is hosted at https://volgo.gt.tc. Keep SQL Server, NestJS and ngrok running. Cloudflare Quick Tunnel (`cloudflared tunnel --url http://localhost:3000`) remains a fallback. If the public URL changes, update `SEPAY_PUBLIC_URL`, the dashboard IPN URL, frontend `VITE_API_URL` (rebuild/reupload) and the mobile API URL, then restart the backend. `FRONTEND_URL=https://volgo.gt.tc` controls the browser return destination.
 
 ## Application flow
 

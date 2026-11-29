@@ -36,7 +36,8 @@ try {
     loaded=true;send('ready');
   });
   map.on('dragstart',function(){send('pan');});
-  map.on('error',function(){if(!loaded)send('error');});
+  // Individual tile failures need not hide the entire map; initial failures time out in React Native.
+  map.on('webglcontextlost',function(){send('error');});
   window.voltgoMap={
     update:function(data){
       if(!loaded)return;
@@ -111,6 +112,7 @@ export const OpenStationMap = forwardRef<MapHandle, Props>(function OpenStationM
             readyRef.current = true;
             setStatus('ready');
             send('center', [{ ...initial, latitudeDelta: .045, longitudeDelta: .045 }, 0]);
+            if (route.length > 1) send('fit', [route, { top: 65, right: 40, bottom: 55, left: 40 }, false]);
             onReady();
           } else if (message.type === 'select' && readyRef.current && pins.some(p => p.id === message.id)) onSelect(message.id);
           else if (message.type === 'pan' && readyRef.current) onPan();

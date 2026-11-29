@@ -1,6 +1,6 @@
 # SePay Sandbox integration
 
-VoltGo integrates the SePay Payment Gateway in **Sandbox only**. Sandbox checkout uses the official form endpoint and does not move real money.
+VoltGo supports separate Sandbox and Production configurations. This guide covers **Sandbox only**; Sandbox checkout does not move real money. See [Production](SEPAY-PRODUCTION.md) for the separate production setup.
 
 ## Environment
 
@@ -8,14 +8,17 @@ Add these values to the backend runtime environment (never commit real values):
 
 ```dotenv
 SEPAY_ENV=sandbox
-SEPAY_MERCHANT_ID=
-SEPAY_SECRET_KEY=
-SEPAY_IPN_SECRET=
+SEPAY_MERCHANT_ID_SANDBOX=
+SEPAY_SECRET_KEY_SANDBOX=
+SEPAY_IPN_SECRET_SANDBOX=
+SEPAY_PUBLIC_URL=https://your-current-tunnel.trycloudflare.com
 ```
 
-- `SEPAY_MERCHANT_ID` and `SEPAY_SECRET_KEY`: copy the Sandbox credentials from SePay Dashboard → Cổng thanh toán → Đăng ký → Bắt đầu ngay → Sandbox.
-- `SEPAY_IPN_SECRET`: create a separate secret in Cổng thanh toán → Cấu hình → IPN and select `SECRET_KEY` authentication.
+- `SEPAY_MERCHANT_ID_SANDBOX` and `SEPAY_SECRET_KEY_SANDBOX`: copy the Sandbox credentials from SePay Dashboard → Cổng thanh toán → Đăng ký → Bắt đầu ngay → Sandbox.
+- `SEPAY_IPN_SECRET_SANDBOX`: create a separate secret in Cổng thanh toán → Cấu hình → IPN and select `SECRET_KEY` authentication.
 - Use the Sandbox checkout host `https://pay-sandbox.sepay.vn/v1/checkout/init`. Do not use Production credentials or hosts.
+
+The legacy unsuffixed Sandbox variables are supported as fallbacks only. `SEPAY_PUBLIC_URL` must be the current HTTPS backend origin without `/api`.
 
 ## SePay dashboard setup
 
@@ -23,16 +26,22 @@ SEPAY_IPN_SECRET=
 2. Open Cổng thanh toán → Đăng ký → Bắt đầu ngay.
 3. Choose Sandbox and copy the Merchant ID and Secret Key immediately. SePay displays the merchant Secret Key only once.
 4. Configure IPN URL as `https://<public-api-host>/api/payments/sepay/ipn` (adjust the API global prefix if deployment differs).
-5. Set IPN authentication to `SECRET_KEY` and configure the same value as `SEPAY_IPN_SECRET`.
-6. Use HTTPS. Local development needs a temporary HTTPS tunnel such as Cloudflare Tunnel or ngrok.
+5. Set IPN authentication to `SECRET_KEY` and configure the same value as `SEPAY_IPN_SECRET_SANDBOX`.
+6. Use HTTPS. Local development can run `cloudflared tunnel --url http://localhost:3000`. If the Quick Tunnel URL changes, update both `SEPAY_PUBLIC_URL` and the dashboard IPN URL, restart the backend, and update the mobile API URL only if it uses the tunnel.
 
 ## Application flow
 
-- Customer calls `POST /api/payments/sepay/bookings/:id/checkout` with `{ "purpose": "DEPOSIT" }` or `{ "purpose": "RENT" }`.
+- Customer calls `POST /api/payments/sepay/bookings/:id/checkout` with `{ "purpose": "BOOKING" }` for the combined outstanding rental and deposit; separate `DEPOSIT` and `RENT` purposes are also supported by the API.
 - Backend verifies booking ownership and remaining amount, creates a pending attempt, then returns signed form fields.
-- Frontend POSTs the returned fields to the Sandbox checkout URL.
+- Web frontend or Android WebView POSTs the returned fields to the Sandbox checkout URL.
 - The browser return URL is informational only. It never marks an order paid.
-- SePay sends IPN. Backend validates `X-Secret-Key`, invoice, VND currency, amount, `ORDER_PAID`, `CAPTURED`, and `APPROVED`, then records a unique SEPAY ledger transaction.
+- SePay sends IPN. Backend validates `X-Secret-Key`, invoice, VND currency, amount, `ORDER_PAID`, `CAPTURED`, and `APPROVED`, then records the corresponding idempotent SEPAY ledger transaction(s). A combined BOOKING payment can allocate separate RENT and DEPOSIT entries.
+
+## Verification
+
+- Check the payment summary and transaction history on Android and in the Admin/Staff order payment page. Both use the same backend/database and poll for updates.
+- If the checkout reports success but no payment is recorded, check the IPN delivery history, endpoint, current tunnel, selected environment, secret and backend logs. Do not pay again blindly.
+- Mobile may return automatically to the booking detail once the backend confirms full rental and deposit collection. No client-side success screen marks an order paid.
 
 ## Important
 

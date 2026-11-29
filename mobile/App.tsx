@@ -7,6 +7,8 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { StationMapScreen } from './src/StationMapScreen';
+import { NotificationCenter, type Notice } from './src/NotificationCenter';
+import { colors, tones, statusTone, type Tone } from './src/theme';
 import * as Location from 'expo-location';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
@@ -36,7 +38,6 @@ type PaymentSummary = {
 type Payment = {id:number;purpose:string;method:string;amount:string;note?:string|null;createdAt:string};
 type StatusHistory = {id:number;fromStatus:string;toStatus:string;reason?:string|null;createdAt:string};
 type Reservation = {id:number;status:string;expiresAt:string;station?:Station;vehicle?:Vehicle;bookingId:number};
-type Notice = {id:number;title:string;message:string;type:string;createdAt:string;readAt:string|null;relatedBookingId:number|null};
 type BookingIssue = {id:number;issueType:string;severity:string;status:string;description:string;resolutionNote?:string|null;createdAt:string};
 type VehicleReview = {id:number;rating:number;comment:string|null;createdAt:string};
 type Checkout = {action:string;method:string;fields:Record<string,string>};
@@ -66,9 +67,8 @@ function Field({label,value,onChangeText,placeholder,secureTextEntry=false,multi
 }
 function Panel({children}:{children:React.ReactNode}) { return <View style={styles.panel}>{children}</View>; }
 function StatusPill({status}:{status:string}) {
-  const waiting=['PENDING','RESERVED','CONFIRMED'].includes(status);
-  const inactive=['CANCELLED','EXPIRED','MAINTENANCE','INACTIVE'].includes(status);
-  return <Text style={[styles.status,waiting&&{backgroundColor:'#fff3d6',color:'#855500'},inactive&&{backgroundColor:'#fbe8e9',color:'#a32f41'}]}>{statusLabel[status]||status}</Text>;
+  const tone=tones[statusTone(status)];
+  return <Text style={[styles.status,{backgroundColor:tone.bg,color:tone.fg}]}>{statusLabel[status]||status}</Text>;
 }
 function VehiclePhoto({vehicle,base,large=false}:{vehicle:Vehicle;base:string;large?:boolean}){
   const urls=useMemo(()=>Array.from(new Set([...(vehicle.images||[]).map(x=>x.imageUrl),vehicle.model?.imageUrl].filter((v):v is string=>Boolean(v)).map(v=>{
@@ -93,9 +93,10 @@ function VehicleTile({vehicle,base,onPress,compact=false}:{vehicle:Vehicle;base:
     </View>
   </Pressable>;
 }
-function MenuRow({icon,label,detail,onPress,danger=false,disabled=false,count=0}:{icon:React.ComponentProps<typeof Ionicons>['name'];label:string;detail?:string;onPress:()=>void;danger?:boolean;disabled?:boolean;count?:number}){
+function MenuRow({icon,label,detail,onPress,danger=false,disabled=false,count=0,tone='green'}:{icon:React.ComponentProps<typeof Ionicons>['name'];label:string;detail?:string;onPress:()=>void;danger?:boolean;disabled?:boolean;count?:number;tone?:Tone}){
+  const accent=tones[danger?'red':tone];
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.menuRow,disabled&&styles.disabled]}>
-    <View style={styles.menuIcon}><Ionicons name={icon} size={19} color={danger?'#b53643':'#087d58'}/></View><View style={{flex:1,gap:2}}><Text style={[styles.cardTitle,danger&&{color:'#b53643'}]}>{label}</Text>{!!detail&&<Text style={styles.muted}>{detail}</Text>}</View>{count>0&&<View style={styles.inlineBadge}><Text style={styles.inlineBadgeText}>{count>99?'99+':count}</Text></View>}<Ionicons name="chevron-forward" size={16} color="#85958c"/>
+    <View style={[styles.menuIcon,{backgroundColor:accent.bg}]}><Ionicons name={icon} size={19} color={accent.fg}/></View><View style={{flex:1,gap:2}}><Text style={[styles.cardTitle,danger&&{color:'#b53643'}]}>{label}</Text>{!!detail&&<Text style={styles.muted}>{detail}</Text>}</View>{count>0&&<View style={styles.inlineBadge}><Text style={styles.inlineBadgeText}>{count>99?'99+':count}</Text></View>}<Ionicons name="chevron-forward" size={16} color="#85958c"/>
   </Pressable>;
 }
 function ScreenTitle({title,subtitle}:{title:string;subtitle?:string}) { return <View style={styles.titleWrap}><Text style={styles.screenTitle}>{title}</Text>{!!subtitle&&<Text style={styles.muted}>{subtitle}</Text>}</View>; }
@@ -124,6 +125,8 @@ function Screen() {
   const [mapStationId,setMapStationId]=useState<number|null>(null),[vehicleStationId,setVehicleStationId]=useState<number|null>(null);
   const [reservations,setReservations]=useState<Reservation[]>([]),[batteryAvailability,setBatteryAvailability]=useState<Record<number,number>>({});
   const [notifications,setNotifications]=useState<Notice[]>([]),[unreadCount,setUnreadCount]=useState(0);
+  const [noticeDetail,setNoticeDetail]=useState<Notice|null>(null),[noticesLoaded,setNoticesLoaded]=useState(false),[noticeBusy,setNoticeBusy]=useState(false);
+  const noticeRequest=useRef(0),noticeMutation=useRef(false);
   const [issueType,setIssueType]=useState<'BREAKDOWN'|'LOW_BATTERY'|'ACCIDENT'|'OTHER'>('LOW_BATTERY');
   const [issueSeverity,setIssueSeverity]=useState<'LOW'|'MEDIUM'|'HIGH'|'CRITICAL'>('MEDIUM');
   const [issueDescription,setIssueDescription]=useState('');
@@ -210,7 +213,8 @@ function Screen() {
   useEffect(()=>{
     if(!token)return;
     let active=true;
-    void api<number>('/notifications/unread-count',token).then(v=>{if(active)setUnreadCount(Number(v||0));}).catch(()=>{});
+    const version=noticeRequest.current;
+    void api<number>('/notifications/unread-count',token).then(v=>{if(active&&!noticeMutation.current&&version===noticeRequest.current)setUnreadCount(Number(v||0));}).catch(()=>{});
     return()=>{active=false;};
   },[token,refreshKey]);
 
@@ -222,8 +226,9 @@ function Screen() {
       if(!active||running||AppState.currentState!=='active')return;
       running=true;
       try{
+        const noticeVersion=noticeRequest.current;
         const jobs:Promise<unknown>[]=[
-          api<number>('/notifications/unread-count',token).then(v=>{if(active)setUnreadCount(Number(v||0));}),
+          api<number>('/notifications/unread-count',token).then(v=>{if(active&&!noticeMutation.current&&noticeVersion===noticeRequest.current)setUnreadCount(Number(v||0));}),
           api<Booking[]|{items:Booking[]}>('/bookings/my',token).then(v=>{if(active)setBookings(list(v));}),
         ];
         if(tab==='home'||tab==='map'||tab==='vehicles'||modal==='booking')jobs.push(api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token).then(v=>{if(active){setVehicles(list(v));setVehiclesLoaded(true);}}));
@@ -240,7 +245,7 @@ function Screen() {
             }
           }));
         }
-        if(modal==='notifications')jobs.push(api<Notice[]>('/notifications',token).then(v=>{if(active)setNotifications(list(v));}));
+        if(modal==='notifications'&&!noticeMutation.current){const version=noticeRequest.current;jobs.push(api<Notice[]>('/notifications',token).then(v=>{if(active&&version===noticeRequest.current&&!noticeMutation.current){setNotifications(list(v));setNoticesLoaded(true);}}));}
         if(modal==='swap'){
           jobs.push(api<Reservation[]>('/batteries/reservations/my',token).then(v=>{if(active)setReservations(list(v));}));
           jobs.push(api<Array<{stationId:number;availableBatteryCount:number}>>('/battery-swap/availability').then(v=>{if(active)setBatteryAvailability(Object.fromEntries(list(v).map(x=>[x.stationId,x.availableBatteryCount])));}));
@@ -282,7 +287,7 @@ function Screen() {
       const response=Notifications.addNotificationResponseReceivedListener(event=>{
         const bookingId=Number(event.notification.request.content.data?.bookingId);
         if(bookingId>0){setBookingDetail(null);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);setSelectedBooking({id:bookingId} as Booking);setModal('booking-detail');void loadBookingDetail(bookingId);}
-        else setModal('notifications');
+        else {setNoticeDetail(null);setModal('notifications');}
       });
       cleanup=()=>{received.remove();response.remove();};
     }).catch(()=>{});
@@ -359,7 +364,7 @@ function Screen() {
     let pushUnregistered=!registeredPush;
     if(token&&registeredPush){try{await api('/notifications/devices/unregister',token,{expoPushToken:registeredPush});pushUnregistered=true;}catch{pushUnregistered=false;}}
     detailSequence.current+=1;setBookingDetail(null);setSelectedBooking(null);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);setReservations([]);setSelectedVehicle(null);setCheckout(null);setTab('home');
-    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setVehiclesLoaded(false);setStations([]);setNotifications([]);setUnreadCount(0);setLastSync(null);setSyncProblem(false);setLocation(null);setMapStationId(null);setVehicleStationId(null);setModal(null);setNotice('');
+    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setVehiclesLoaded(false);setStations([]);noticeRequest.current+=1;noticeMutation.current=false;setNotifications([]);setNoticeDetail(null);setNoticesLoaded(false);setNoticeBusy(false);setUnreadCount(0);setLastSync(null);setSyncProblem(false);setLocation(null);setMapStationId(null);setVehicleStationId(null);setModal(null);setNotice('');
   }
 
   async function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');setVehicleReviews([]);setVehicleReviewSummary({total:0,averageRating:null});try{const result=await api<{items:VehicleReview[];total:number;averageRating:number|null}>('/vehicles/'+vehicle.id+'/reviews');setVehicleReviews(list(result.items));setVehicleReviewSummary({total:result.total,averageRating:result.averageRating});}catch{}}
@@ -457,22 +462,40 @@ function Screen() {
     finally{setBusy(false);}
   }
 
+  async function reloadNotifications(){
+    if(!token||noticeMutation.current)return;
+    const version=++noticeRequest.current;setNoticeBusy(true);setError('');
+    try{
+      const [items,count]=await Promise.all([api<Notice[]>('/notifications',token),api<number>('/notifications/unread-count',token)]);
+      if(version===noticeRequest.current){setNotifications(list(items));setUnreadCount(Number(count||0));setNoticesLoaded(true);}
+    }catch(e){if(version===noticeRequest.current)setError(errorText(e));}
+    finally{if(version===noticeRequest.current)setNoticeBusy(false);}
+  }
   async function openNotifications(){
-    setModal('notifications');setBusy(true);setError('');
-    try{const [items,count]=await Promise.all([
-      api<Notice[]>('/notifications',token),api<number>('/notifications/unread-count',token),
-    ]);setNotifications(list(items));setUnreadCount(Number(count||0));}
-    catch(e){setError(errorText(e));}
-    finally{setBusy(false);}
+    setNoticeDetail(null);setModal('notifications');await reloadNotifications();
   }
   async function markNotificationRead(item:Notice){
-    if(item.readAt)return;
-    try{await api('/notifications/'+item.id+'/read',token,undefined,'PATCH');setNotifications(old=>old.map(x=>x.id===item.id?{...x,readAt:new Date().toISOString()}:x));setUnreadCount(v=>Math.max(0,v-1));}
-    catch(e){setError(errorText(e));}
+    if(item.readAt||noticeMutation.current)return;
+    const version=++noticeRequest.current;noticeMutation.current=true;setNoticeBusy(true);
+    try{
+      const updated=await api<Notice>('/notifications/'+item.id+'/read',token,undefined,'PATCH');
+      if(version!==noticeRequest.current)return;
+      setNotifications(old=>old.map(x=>x.id===item.id?updated:x));
+      const count=await api<number>('/notifications/unread-count',token);
+      if(version===noticeRequest.current)setUnreadCount(Number(count||0));
+    }catch(e){if(version===noticeRequest.current)setError(errorText(e));}
+    finally{if(version===noticeRequest.current){noticeMutation.current=false;setNoticeBusy(false);}}
   }
   async function markAllNotificationsRead(){
-    try{await api('/notifications/read-all',token,undefined,'PATCH');setNotifications(old=>old.map(x=>({...x,readAt:new Date().toISOString()})));setUnreadCount(0);}
-    catch(e){setError(errorText(e));}
+    if(noticeMutation.current)return;
+    const version=++noticeRequest.current;noticeMutation.current=true;setNoticeBusy(true);setError('');
+    try{
+      await api('/notifications/read-all',token,undefined,'PATCH');
+      if(version!==noticeRequest.current)return;
+      const [items,count]=await Promise.all([api<Notice[]>('/notifications',token),api<number>('/notifications/unread-count',token)]);
+      if(version===noticeRequest.current){setNotifications(list(items));setUnreadCount(Number(count||0));setNoticesLoaded(true);}
+    }catch(e){if(version===noticeRequest.current)setError(errorText(e));}
+    finally{if(version===noticeRequest.current){noticeMutation.current=false;setNoticeBusy(false);}}
   }
 
   async function submitIssue(){
@@ -532,6 +555,7 @@ function Screen() {
   }
 
   function closeModal(){
+    if(modal==='notifications'&&noticeDetail){setNoticeDetail(null);setError('');return;}
     if(modal==='checkout'){
       setCheckout(null);setModal('booking-detail');if(selectedBooking?.id)void loadBookingDetail(selectedBooking.id);refresh();return;
     }
@@ -562,25 +586,25 @@ function Screen() {
     <Text style={styles.smallCenter}>Ứng dụng dành cho khách hàng VoltGo. Nhân viên và quản trị viên sử dụng website.</Text>
   </ScrollView></SafeAreaView>;
 
-  const tabs:{id:Tab;label:string;icon:React.ComponentProps<typeof Ionicons>['name']}[]=[
-    {id:'home',label:'Trang chủ',icon:'home-outline'},{id:'map',label:'Bản đồ',icon:'map-outline'},
-    {id:'vehicles',label:'Xe điện',icon:'bicycle-outline'},{id:'bookings',label:'Đơn thuê',icon:'receipt-outline'},
-    {id:'profile',label:'Cá nhân',icon:'person-outline'},
+  const tabs:{id:Tab;label:string;icon:React.ComponentProps<typeof Ionicons>['name'];tone:Tone}[]=[
+    {id:'home',tone:'green',label:'Trang chủ',icon:'home-outline'},{id:'map',tone:'blue',label:'Bản đồ',icon:'map-outline'},
+    {id:'vehicles',tone:'teal',label:'Xe điện',icon:'bicycle-outline'},{id:'bookings',tone:'purple',label:'Đơn thuê',icon:'receipt-outline'},
+    {id:'profile',tone:'slate',label:'Cá nhân',icon:'person-outline'},
   ];
   const currentTrip=bookings.find(b=>b.status==='RENTING')||bookings.find(b=>b.status==='CONFIRMED')||bookings.find(b=>b.status==='PENDING');
   const currentBookings=bookings.filter(b=>bookingFilter==='all'||((bookingFilter==='active')===['PENDING','CONFIRMED','RENTING'].includes(b.status)));
   return <SafeAreaView style={styles.root}>
-    <View style={styles.header}><View><Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text><Text style={styles.headerSub}>DI CHUYỂN XANH MỖI NGÀY</Text></View><Pressable style={styles.bell} onPress={()=>void openNotifications()}><Ionicons name="notifications-outline" size={22} color="#183a2d"/>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>99?'99+':unreadCount}</Text>}</Pressable></View>
+    <View style={styles.header}><View><Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text><Text style={styles.headerSub}>DI CHUYỂN XANH MỖI NGÀY</Text></View><Pressable style={styles.bell} onPress={()=>void openNotifications()}><Ionicons name="notifications-outline" size={22} color={colors.blue}/>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>99?'99+':unreadCount}</Text>}</Pressable></View>
     {!!notice&&<Pressable onPress={()=>setNotice('')} style={styles.notice}><Text style={styles.noticeText}>{notice}  ×</Text></Pressable>}
     {!!error&&<Pressable onPress={()=>setError('')} style={styles.errorBanner}><Text style={styles.error}>{error}  ×</Text></Pressable>}
     {tab==='map'?<StationMapScreen stations={stations} location={location} initialStationId={mapStationId} onLocation={setLocation} onVehicles={browseVehicles} availableCounts={vehiclesLoaded?availableCounts:null}/>:<ScrollView style={styles.flex} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={busy} onRefresh={refresh} tintColor="#087d58"/>}>
       {tab==='home'&&<View style={styles.gap}>
-        <View style={styles.welcomeRow}><View style={{flex:1}}><Text style={styles.eyebrow}>VOLTGO · ĐÀ NẴNG</Text><Text style={styles.heroTitle}>Chào {user.fullName.split(" ").slice(-1)[0]}!</Text></View><View style={styles.greenTag}><Ionicons name="leaf-outline" size={14} color="#087d58"/><Text style={styles.link}>Đi xanh</Text></View></View>
+        <View style={styles.welcomeRow}><View style={{flex:1}}><Text style={styles.eyebrow}>VOLTGO · ĐÀ NẴNG</Text><Text style={styles.heroTitle}>Chào {user.fullName.split(" ").slice(-1)[0]}!</Text></View><View style={[styles.greenTag,{backgroundColor:colors.tealSoft}]}><Ionicons name="leaf-outline" size={14} color={colors.teal}/><Text style={[styles.link,{color:colors.teal}]}>Đi xanh</Text></View></View>
         <Pressable accessibilityRole="button" style={styles.homeSearch} onPress={()=>{setMapStationId(null);setTab('map');}}><Ionicons name="search-outline" size={21} color="#087d58"/><View style={{flex:1}}><Text style={styles.cardTitle}>Bạn muốn nhận xe ở đâu?</Text><Text style={styles.muted}>Tìm trạm và đường đi</Text></View><Ionicons name="chevron-forward" size={18} color="#617269"/></Pressable>
         <View style={styles.quickGrid}>
-          {([{icon:'bicycle-outline',label:'Thuê xe',action:()=>browseVehicles()},{icon:'map-outline',label:'Trạm xe',action:()=>{setMapStationId(null);setTab('map');}},{icon:'battery-charging-outline',label:'Đổi pin',action:()=>void openSwap()},{icon:'receipt-outline',label:'Đơn thuê',action:()=>setTab('bookings')}] as const).map(item=><Pressable key={item.label} accessibilityRole="button" style={styles.quickCard} onPress={item.action}><View style={styles.quickIconWrap}><Ionicons name={item.icon} size={24} color="#087d58"/></View><Text style={styles.quickLabel}>{item.label}</Text></Pressable>)}
+          {([{icon:'bicycle-outline',label:'Thuê xe',tone:'green',action:()=>browseVehicles()},{icon:'map-outline',label:'Trạm xe',tone:'blue',action:()=>{setMapStationId(null);setTab('map');}},{icon:'battery-charging-outline',label:'Đổi pin',tone:'amber',action:()=>void openSwap()},{icon:'receipt-outline',label:'Đơn thuê',tone:'purple',action:()=>setTab('bookings')}] as const).map(item=><Pressable key={item.label} accessibilityRole="button" style={styles.quickCard} onPress={item.action}><View style={[styles.quickIconWrap,{backgroundColor:tones[item.tone].bg}]}><Ionicons name={item.icon} size={24} color={tones[item.tone].fg}/></View><Text style={styles.quickLabel}>{item.label}</Text></Pressable>)}
         </View>
-        {currentTrip&&<Pressable accessibilityRole="button" style={styles.tripCard} onPress={()=>void openBooking(currentTrip)}>
+        {currentTrip&&<Pressable accessibilityRole="button" style={[styles.tripCard,{backgroundColor:tones[statusTone(currentTrip.status)].bg,borderColor:tones[statusTone(currentTrip.status)].fg+'30'}]} onPress={()=>void openBooking(currentTrip)}>
           <View style={styles.rowBetween}><Text style={styles.eyebrow}>CHUYẾN ĐI CỦA BẠN</Text><StatusPill status={currentTrip.status}/></View>
           <Text style={styles.cardTitle}>{currentTrip.vehicle?.model?.brand} {currentTrip.vehicle?.model?.name} · #{currentTrip.id}</Text>
           <Text style={styles.muted}>Nhận {dateText(currentTrip.pickupAt)} · Trả {dateText(currentTrip.returnAt)}</Text>
@@ -605,7 +629,7 @@ function Screen() {
       {tab==='bookings'&&<View style={styles.gap}>
         <ScreenTitle title="Đơn thuê của tôi" subtitle="Theo dõi lịch thuê và thanh toán"/>
         <View style={styles.filterRow}>{([{key:"all",label:"Tất cả"},{key:"active",label:"Đang diễn ra"},{key:"past",label:"Lịch sử"}] as const).map(item=><Pressable accessibilityRole="button" key={item.key} onPress={()=>setBookingFilter(item.key)} style={[styles.filterChip,bookingFilter===item.key&&styles.filterChipActive]}><Text style={[styles.filterChipText,bookingFilter===item.key&&styles.filterChipTextActive]}>{item.label}</Text></Pressable>)}</View>
-        {currentBookings.map(b=><Pressable key={b.id} style={styles.bookingCard} onPress={()=>void openBooking(b)}>
+        {currentBookings.map(b=><Pressable key={b.id} style={[styles.bookingCard,{borderLeftWidth:3,borderLeftColor:tones[statusTone(b.status)].fg}]} onPress={()=>void openBooking(b)}>
           <View style={styles.rowBetween}><Text style={styles.cardTitle}>Đơn thuê #{b.id}</Text><StatusPill status={b.status}/></View>
           <Text style={styles.bodyText}>{b.vehicle?.model?.brand} {b.vehicle?.model?.name} · {b.vehicle?.code}</Text>
           <Text style={styles.muted}>Nhận: {dateText(b.pickupAt)}</Text><Text style={styles.muted}>Trả: {dateText(b.returnAt)}</Text>
@@ -618,20 +642,20 @@ function Screen() {
         <ScreenTitle title="Tài khoản" subtitle="Quản lý thông tin và tiện ích cá nhân"/>
         <View style={styles.profileCard}><Text style={styles.profileAvatar}>{(user.fullName||'V').slice(0,1).toUpperCase()}</Text><View style={{flex:1,gap:3}}><Text style={styles.profileName}>{user.fullName}</Text><Text style={styles.muted}>{user.email}</Text><Text style={styles.muted}>{user.phone||'Chưa cập nhật số điện thoại'}</Text></View></View>
         <Text style={styles.sectionTitle}>Tài khoản & bảo mật</Text>
-        <View style={styles.menuGroup}><MenuRow icon="person-outline" label="Chỉnh sửa hồ sơ" onPress={()=>setModal('profile-edit')}/><MenuRow icon="lock-closed-outline" label="Đổi mật khẩu" onPress={()=>setModal('password')}/></View>
+        <View style={styles.menuGroup}><MenuRow icon="person-outline" label="Chỉnh sửa hồ sơ" onPress={()=>setModal('profile-edit')}/><MenuRow icon="lock-closed-outline" tone="purple" label="Đổi mật khẩu" onPress={()=>setModal('password')}/></View>
         <Text style={styles.sectionTitle}>Tiện ích</Text>
-        <View style={styles.menuGroup}><MenuRow icon="notifications-outline" label="Thông báo" count={unreadCount} onPress={()=>void openNotifications()}/><MenuRow icon="battery-charging-outline" label="Giữ pin / Đổi pin" onPress={()=>void openSwap()}/><MenuRow icon="notifications-circle-outline" label="Thông báo đẩy" detail={isExpoGo?'Expo Go: nhận thông báo trong app':pushEnabled?'Đang bật':'Chưa bật'} disabled={isExpoGo||pushEnabled||busy} onPress={()=>void enablePush()}/></View>
+        <View style={styles.menuGroup}><MenuRow icon="notifications-outline" tone="blue" label="Thông báo" count={unreadCount} onPress={()=>void openNotifications()}/><MenuRow icon="battery-charging-outline" tone="amber" label="Giữ pin / Đổi pin" onPress={()=>void openSwap()}/><MenuRow icon="notifications-circle-outline" tone="teal" label="Thông báo đẩy" detail={isExpoGo?'Expo Go: nhận thông báo trong app':pushEnabled?'Đang bật':'Chưa bật'} disabled={isExpoGo||pushEnabled||busy} onPress={()=>void enablePush()}/></View>
         <Text style={styles.sectionTitle}>Hệ thống</Text>
-        <View style={styles.menuGroup}><MenuRow icon="server-outline" label="Máy chủ API" detail="Đăng xuất trước khi đổi máy chủ" onPress={()=>setModal('server')}/><MenuRow icon="log-out-outline" label="Đăng xuất" danger onPress={()=>Alert.alert('Đăng xuất','Bạn có muốn đăng xuất khỏi VoltGo?',[{text:'Ở lại',style:'cancel'},{text:'Đăng xuất',style:'destructive',onPress:()=>void logout()}])}/></View>
+        <View style={styles.menuGroup}><MenuRow icon="server-outline" tone="slate" label="Máy chủ API" detail="Đăng xuất trước khi đổi máy chủ" onPress={()=>setModal('server')}/><MenuRow icon="log-out-outline" label="Đăng xuất" danger onPress={()=>Alert.alert('Đăng xuất','Bạn có muốn đăng xuất khỏi VoltGo?',[{text:'Ở lại',style:'cancel'},{text:'Đăng xuất',style:'destructive',onPress:()=>void logout()}])}/></View>
         <Text style={styles.smallCenter}>VoltGo Mobile · Dành cho khách hàng</Text>
       </View>}
     </ScrollView>}
-    <View style={styles.bottomNav}>{tabs.map(item=><Pressable key={item.id} onPress={()=>{if(item.id==='map')setMapStationId(null);if(item.id==='vehicles')setVehicleStationId(null);setTab(item.id);setModal(null);}} style={styles.navItem} accessibilityRole="tab" accessibilityState={{selected:tab===item.id}}><View style={[styles.navIconWrap,tab===item.id&&styles.navIconWrapActive]}><Ionicons name={item.icon} size={21} color={tab===item.id?"#087d58":"#617269"}/></View><Text style={[styles.navLabel,tab===item.id&&styles.navActive]}>{item.label}</Text></Pressable>)}</View>
+    <View style={styles.bottomNav}>{tabs.map(item=><Pressable key={item.id} onPress={()=>{if(item.id==='map')setMapStationId(null);if(item.id==='vehicles')setVehicleStationId(null);setTab(item.id);setModal(null);}} style={styles.navItem} accessibilityRole="tab" accessibilityState={{selected:tab===item.id}}><View style={[styles.navIconWrap,tab===item.id&&{backgroundColor:tones[item.tone].bg}]}><Ionicons name={item.icon} size={21} color={tab===item.id?tones[item.tone].fg:colors.muted}/></View><Text style={[styles.navLabel,tab===item.id&&{color:tones[item.tone].fg,fontWeight:'700'}]}>{item.label}</Text></Pressable>)}</View>
 
     <Modal visible={modal!==null} animationType="slide" onRequestClose={closeModal}>
       <SafeAreaView style={styles.modalRoot}>
         <View style={styles.modalHeader}><Pressable onPress={closeModal}><Text style={styles.link}>← Đóng</Text></Pressable><Text style={styles.modalHeading}>
-          {modal==='vehicle'?'Chi tiết xe':modal==='booking'?'Đặt thuê xe':modal==='booking-detail'?'Chi tiết đơn thuê':modal==='checkout'?'Thanh toán SePay':modal==='swap'?'Đổi pin':modal==='notifications'?'Thông báo':modal==='issue'?'Báo cáo sự cố':modal==='review'?'Đánh giá xe':modal==='profile-edit'?'Chỉnh sửa hồ sơ':modal==='password'?'Đổi mật khẩu':'Cấu hình máy chủ'}
+          {modal==='vehicle'?'Chi tiết xe':modal==='booking'?'Đặt thuê xe':modal==='booking-detail'?'Chi tiết đơn thuê':modal==='checkout'?'Thanh toán SePay':modal==='swap'?'Đổi pin':modal==='notifications'?(noticeDetail?'Chi tiết thông báo':'Thông báo'):modal==='issue'?'Báo cáo sự cố':modal==='review'?'Đánh giá xe':modal==='profile-edit'?'Chỉnh sửa hồ sơ':modal==='password'?'Đổi mật khẩu':'Cấu hình máy chủ'}
         </Text><View style={{width:42}}/></View>
         {!!error&&<Text style={styles.error}>{error}</Text>}
         {modal==='vehicle'&&selectedVehicle&&<ScrollView contentContainerStyle={styles.modalBody}>
@@ -746,11 +770,7 @@ function Screen() {
           {!reservations.length&&<Text style={styles.empty}>Chưa có lượt giữ pin.</Text>}
         </ScrollView>}
 
-        {modal==='notifications'&&<ScrollView contentContainerStyle={styles.modalBody}>
-          <View style={styles.rowBetween}><Text style={styles.sectionTitle}>Thông báo của bạn</Text><Pressable onPress={()=>void markAllNotificationsRead()}><Text style={styles.link}>Đọc tất cả</Text></Pressable></View>
-          {notifications.map(n=><Pressable key={n.id} onPress={()=>{void markNotificationRead(n);if(n.relatedBookingId){const b=bookings.find(x=>x.id===n.relatedBookingId)||({id:n.relatedBookingId} as Booking);void openBooking(b);}}} style={[styles.noticeCard,!n.readAt&&styles.unreadCard]}><Text style={styles.cardTitle}>{n.title}</Text><Text>{n.message}</Text><Text style={styles.muted}>{dateText(n.createdAt)}</Text></Pressable>)}
-          {!notifications.length&&<Text style={styles.empty}>Chưa có thông báo.</Text>}
-        </ScrollView>}
+        {modal==='notifications'&&<NotificationCenter items={notifications} unreadCount={unreadCount} busy={noticeBusy} loaded={noticesLoaded} detail={noticeDetail} onSelect={item=>{setNoticeDetail(item);void markNotificationRead(item);}} onBack={()=>{setNoticeDetail(null);setError('');}} onReadAll={()=>void markAllNotificationsRead()} onRefresh={()=>void reloadNotifications()} onBooking={id=>{setNoticeDetail(null);const booking=bookings.find(x=>x.id===id)||({id} as Booking);void openBooking(booking);}}/>}
 
         {modal==='issue'&&<ScrollView contentContainerStyle={styles.modalBody}>
           <Text style={styles.muted}>Báo cáo sẽ được gửi tới nhân viên phụ trách đơn thuê #{selectedBooking?.id}.</Text>
@@ -793,31 +813,31 @@ export default function App(){return <SafeAreaProvider><Screen/></SafeAreaProvid
 
 const styles=StyleSheet.create({
   routeLink:{flexDirection:'row',alignItems:'center',gap:7,minHeight:44},
-  menuGroup:{backgroundColor:'#fff',borderRadius:13,borderWidth:1,borderColor:'#e1e9e4',overflow:'hidden'},menuRow:{flexDirection:'row',alignItems:'center',paddingHorizontal:11,paddingVertical:9,minHeight:52,gap:10,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:'#e9eeeb'},menuIcon:{width:32,height:32,borderRadius:10,backgroundColor:'#eaf4ee',alignItems:'center',justifyContent:'center'},inlineBadge:{backgroundColor:'#d93646',borderRadius:10,minWidth:20,paddingHorizontal:5,paddingVertical:3,alignItems:'center'},inlineBadgeText:{fontSize:10,fontWeight:'700',color:'#fff'},profileCard:{flexDirection:'row',alignItems:'center',backgroundColor:'#fff',padding:12,borderRadius:13,borderWidth:1,borderColor:'#e1e9e4',gap:12},
-  welcomeRow:{flexDirection:'row',alignItems:'center',gap:8},greenTag:{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:5,backgroundColor:'#e8f4ec',paddingHorizontal:10,paddingVertical:7,borderRadius:10},homeSearch:{flexDirection:'row',alignItems:'center',gap:10,paddingHorizontal:12,paddingVertical:10,minHeight:48,backgroundColor:'#fff',borderWidth:1,borderColor:'#e0e7e2',borderRadius:12},searchInput:{flex:1,fontSize:14,color:'#193e30',paddingVertical:3},quickIconWrap:{width:48,height:48,borderRadius:15,backgroundColor:'#e8f4ec',alignItems:'center',justifyContent:'center'},quickLabel:{fontSize:12,fontWeight:'600',color:'#193e30',textAlign:'center'},
-  tile:{backgroundColor:'#fff',borderRadius:13,flexDirection:'row',alignItems:'center',padding:9,gap:10,borderWidth:1,borderColor:'#e1e9e4'},tileCompact:{width:230},tileRow:{gap:8,paddingVertical:3},tileBody:{flex:1,gap:5},tripCard:{backgroundColor:'#fff',borderWidth:1,borderColor:'#c6e2d2',borderRadius:13,padding:12,gap:6},filterRow:{flexDirection:'row',flexWrap:'wrap',gap:8},filterChip:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e1'},filterChipActive:{backgroundColor:'#087d58',borderColor:'#087d58'},filterChipText:{fontSize:13,color:'#435e52',fontWeight:'600'},filterChipTextActive:{color:'#fff'},
+  menuGroup:{backgroundColor:'#fff',borderRadius:13,borderWidth:1,borderColor:colors.border,overflow:'hidden'},menuRow:{flexDirection:'row',alignItems:'center',paddingHorizontal:11,paddingVertical:9,minHeight:52,gap:10,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.border},menuIcon:{width:32,height:32,borderRadius:10,backgroundColor:'#eaf4ee',alignItems:'center',justifyContent:'center'},inlineBadge:{backgroundColor:'#d93646',borderRadius:10,minWidth:20,paddingHorizontal:5,paddingVertical:3,alignItems:'center'},inlineBadgeText:{fontSize:10,fontWeight:'700',color:'#fff'},profileCard:{flexDirection:'row',alignItems:'center',backgroundColor:'#fff',padding:12,borderRadius:13,borderWidth:1,borderColor:colors.border,gap:12},
+  welcomeRow:{flexDirection:'row',alignItems:'center',gap:8},greenTag:{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:5,backgroundColor:'#e8f4ec',paddingHorizontal:10,paddingVertical:7,borderRadius:10},homeSearch:{flexDirection:'row',alignItems:'center',gap:10,paddingHorizontal:12,paddingVertical:10,minHeight:48,backgroundColor:'#fff',borderWidth:1,borderColor:colors.border,borderRadius:12},searchInput:{flex:1,fontSize:14,color:colors.ink,paddingVertical:3},quickIconWrap:{width:48,height:48,borderRadius:15,backgroundColor:'#e8f4ec',alignItems:'center',justifyContent:'center'},quickLabel:{fontSize:12,fontWeight:'600',color:colors.ink,textAlign:'center'},
+  tile:{backgroundColor:'#fff',borderRadius:13,flexDirection:'row',alignItems:'center',padding:9,gap:10,borderWidth:1,borderColor:colors.border},tileCompact:{width:230},tileRow:{gap:8,paddingVertical:3},tileBody:{flex:1,gap:5},tripCard:{backgroundColor:'#fff',borderWidth:1,borderColor:'#c6e2d2',borderRadius:13,padding:12,gap:6},filterRow:{flexDirection:'row',flexWrap:'wrap',gap:8},filterChip:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:'#fff',borderWidth:1,borderColor:colors.border},filterChipActive:{backgroundColor:'#087d58',borderColor:'#087d58'},filterChipText:{fontSize:13,color:colors.muted,fontWeight:'600'},filterChipTextActive:{color:'#fff'},
   syncText:{fontSize:12,color:'#087d58',fontWeight:'600',paddingVertical:4},navIconWrap:{paddingHorizontal:15,paddingVertical:5,borderRadius:15},navIconWrapActive:{backgroundColor:'#e0f2e9'},
-  root:{flex:1,backgroundColor:'#f3f6f4'},flex:{flex:1},center:{flex:1,justifyContent:'center',alignItems:'center'},
-  header:{paddingHorizontal:14,paddingVertical:7,backgroundColor:'#fff',flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderBottomColor:'#e6eee8'},
+  root:{flex:1,backgroundColor:colors.background},flex:{flex:1},center:{flex:1,justifyContent:'center',alignItems:'center'},
+  header:{paddingHorizontal:14,paddingVertical:7,backgroundColor:'#fff',flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderBottomColor:colors.border},
   brand:{fontSize:23,fontWeight:'800',color:'#087d58',letterSpacing:-.8},bolt:{color:'#85b84b'},headerSub:{fontSize:9,fontWeight:'800',letterSpacing:1.6,color:'#80958a',marginTop:1},
-  bell:{width:42,height:42,borderRadius:21,backgroundColor:'#f1f8f3',alignItems:'center',justifyContent:'center'},bellText:{fontSize:24,color:'#087d58'},badge:{position:'absolute',right:-2,top:-2,backgroundColor:'#e64e50',color:'#fff',fontSize:10,fontWeight:'800',borderRadius:10,overflow:'hidden',paddingHorizontal:5,paddingVertical:2},
-  content:{padding:12,paddingBottom:18},gap:{gap:11},hero:{backgroundColor:'#d9f2e4',borderRadius:26,padding:24,gap:12},eyebrow:{fontSize:10,fontWeight:'900',letterSpacing:1.8,color:'#16825d'},heroTitle:{fontSize:23,lineHeight:28,fontWeight:'800',color:'#153d2d',letterSpacing:-1.2},heroText:{fontSize:14,lineHeight:21,color:'#557565'},
-  quickGrid:{flexDirection:'row',gap:4,backgroundColor:'#fff',borderRadius:13,paddingVertical:10,paddingHorizontal:4,borderWidth:1,borderColor:'#e6eee8'},quickCard:{flex:1,alignItems:'center',justifyContent:'center',gap:6,minHeight:68},quickIcon:{fontSize:26,color:'#087d58'},cardTitle:{fontSize:14,fontWeight:'700',color:'#193e30'},muted:{fontSize:12,color:'#546a60',lineHeight:17},price:{fontSize:15,fontWeight:'800',color:'#087d58'},rowBetween:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},
-  titleWrap:{gap:3},screenTitle:{fontSize:19,fontWeight:'800',color:'#193e30',letterSpacing:-.5},sectionTitle:{fontSize:15,fontWeight:'700',color:'#193e30',marginTop:5},link:{fontSize:13,fontWeight:'800',color:'#087d58'},bodyText:{fontSize:14,color:'#354d42',lineHeight:21},
-  vehicleCard:{backgroundColor:'#fff',borderRadius:18,padding:12,borderWidth:1,borderColor:'#e6eee8',flexDirection:'row',alignItems:'center',gap:12},vehicleImage:{width:88,height:76,borderRadius:9,backgroundColor:'#eff5f0'},imagePlaceholder:{width:88,height:76,borderRadius:9,backgroundColor:'#e7f4eb',alignItems:'center',justifyContent:'center'},vehicleInfo:{flex:1,gap:4},status:{overflow:'hidden',borderRadius:10,backgroundColor:'#e6f5ec',color:'#087d58',fontSize:10,fontWeight:'800',paddingHorizontal:8,paddingVertical:5},
-  stationCard:{backgroundColor:'#fff',borderRadius:12,padding:11,borderWidth:1,borderColor:'#e6eee8',gap:5},distance:{fontWeight:'900',color:'#087d58',fontSize:13},panel:{backgroundColor:'#fff',borderRadius:12,padding:11,borderWidth:1,borderColor:'#e5eee8',gap:8},
-  bookingCard:{backgroundColor:'#fff',borderRadius:12,padding:11,borderWidth:1,borderColor:'#e5eee8',gap:8},filterToggle:{paddingVertical:5},filterText:{fontSize:13,color:'#087d58',fontWeight:'700'},empty:{textAlign:'center',padding:22,color:'#71847a'},
-  mapWrap:{height:300,borderRadius:18,overflow:'hidden',borderWidth:1,borderColor:'#dfeae2'},map:{flex:1},profileAvatar:{width:46,height:46,borderRadius:23,backgroundColor:'#dff4e7',textAlign:'center',textAlignVertical:'center',fontSize:28,fontWeight:'900',color:'#087d58',overflow:'hidden'},profileName:{fontSize:17,fontWeight:'800',color:'#193e30'},
-  bottomNav:{flexDirection:'row',backgroundColor:'#fff',borderTopWidth:1,borderTopColor:'#e5eee8',paddingTop:4,paddingBottom:3},navItem:{flex:1,alignItems:'center',justifyContent:'center',gap:2,minHeight:48},navIcon:{fontSize:20,color:'#8b9b92'},navLabel:{fontSize:11,color:'#60746a'},navActive:{color:'#087d58',fontWeight:'900'},
-  auth:{flexGrow:1,justifyContent:'center',padding:20,gap:12},authTitle:{fontSize:24,fontWeight:'800',color:'#193e30',marginTop:12},smallCenter:{fontSize:11,color:'#819187',textAlign:'center',lineHeight:17,marginTop:12},
-  fieldWrap:{gap:7},fieldLabel:{fontSize:12,fontWeight:'800',color:'#52685c'},input:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e1',borderRadius:12,paddingHorizontal:12,paddingVertical:10,minHeight:44,fontSize:14,color:'#173d30'},multiline:{minHeight:105,textAlignVertical:'top'},
+  bell:{width:42,height:42,borderRadius:21,backgroundColor:colors.blueSoft,alignItems:'center',justifyContent:'center'},bellText:{fontSize:24,color:'#087d58'},badge:{position:'absolute',right:-2,top:-2,backgroundColor:'#e64e50',color:'#fff',fontSize:10,fontWeight:'800',borderRadius:10,overflow:'hidden',paddingHorizontal:5,paddingVertical:2},
+  content:{padding:12,paddingBottom:18},gap:{gap:11},hero:{backgroundColor:'#d9f2e4',borderRadius:26,padding:24,gap:12},eyebrow:{fontSize:10,fontWeight:'900',letterSpacing:1.8,color:'#16825d'},heroTitle:{fontSize:23,lineHeight:28,fontWeight:'800',color:colors.ink,letterSpacing:-1.2},heroText:{fontSize:14,lineHeight:21,color:'#557565'},
+  quickGrid:{flexDirection:'row',gap:4,backgroundColor:'#fff',borderRadius:13,paddingVertical:10,paddingHorizontal:4,borderWidth:1,borderColor:colors.border},quickCard:{flex:1,alignItems:'center',justifyContent:'center',gap:6,minHeight:68},quickIcon:{fontSize:26,color:'#087d58'},cardTitle:{fontSize:14,fontWeight:'700',color:colors.ink},muted:{fontSize:12,color:colors.muted,lineHeight:17},price:{fontSize:15,fontWeight:'800',color:'#087d58'},rowBetween:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},
+  titleWrap:{gap:3},screenTitle:{fontSize:19,fontWeight:'800',color:colors.ink,letterSpacing:-.5},sectionTitle:{fontSize:15,fontWeight:'700',color:colors.ink,marginTop:5},link:{fontSize:13,fontWeight:'800',color:'#087d58'},bodyText:{fontSize:14,color:'#354d42',lineHeight:21},
+  vehicleCard:{backgroundColor:'#fff',borderRadius:18,padding:12,borderWidth:1,borderColor:colors.border,flexDirection:'row',alignItems:'center',gap:12},vehicleImage:{width:88,height:76,borderRadius:9,backgroundColor:colors.slateSoft},imagePlaceholder:{width:88,height:76,borderRadius:9,backgroundColor:colors.tealSoft,alignItems:'center',justifyContent:'center'},vehicleInfo:{flex:1,gap:4},status:{overflow:'hidden',borderRadius:10,backgroundColor:'#e6f5ec',color:'#087d58',fontSize:10,fontWeight:'800',paddingHorizontal:8,paddingVertical:5},
+  stationCard:{backgroundColor:'#fff',borderRadius:12,padding:11,borderWidth:1,borderColor:colors.border,gap:5},distance:{fontWeight:'900',color:'#087d58',fontSize:13},panel:{backgroundColor:'#fff',borderRadius:12,padding:11,borderWidth:1,borderColor:colors.border,gap:8},
+  bookingCard:{backgroundColor:'#fff',borderRadius:12,padding:11,borderWidth:1,borderColor:colors.border,gap:8},filterToggle:{paddingVertical:5},filterText:{fontSize:13,color:'#087d58',fontWeight:'700'},empty:{textAlign:'center',padding:22,color:colors.muted},
+  mapWrap:{height:300,borderRadius:18,overflow:'hidden',borderWidth:1,borderColor:'#dfeae2'},map:{flex:1},profileAvatar:{width:46,height:46,borderRadius:23,backgroundColor:colors.purpleSoft,textAlign:'center',textAlignVertical:'center',fontSize:24,fontWeight:'800',color:colors.purple,overflow:'hidden'},profileName:{fontSize:17,fontWeight:'800',color:colors.ink},
+  bottomNav:{flexDirection:'row',backgroundColor:'#fff',borderTopWidth:1,borderTopColor:colors.border,paddingTop:4,paddingBottom:3},navItem:{flex:1,alignItems:'center',justifyContent:'center',gap:2,minHeight:48},navIcon:{fontSize:20,color:'#8b9b92'},navLabel:{fontSize:11,color:colors.muted},navActive:{color:'#087d58',fontWeight:'900'},
+  auth:{flexGrow:1,justifyContent:'center',padding:20,gap:12},authTitle:{fontSize:24,fontWeight:'800',color:colors.ink,marginTop:12},smallCenter:{fontSize:11,color:colors.muted,textAlign:'center',lineHeight:17,marginTop:12},
+  fieldWrap:{gap:7},fieldLabel:{fontSize:12,fontWeight:'800',color:colors.muted},input:{backgroundColor:'#fff',borderWidth:1,borderColor:colors.border,borderRadius:12,paddingHorizontal:12,paddingVertical:10,minHeight:44,fontSize:14,color:colors.ink},multiline:{minHeight:105,textAlignVertical:'top'},
   button:{backgroundColor:'#087d58',borderRadius:11,padding:10,alignItems:'center',justifyContent:'center',minHeight:44},buttonText:{fontSize:14,fontWeight:'700',color:'#fff'},buttonSecondary:{backgroundColor:'#e8f4ec',borderWidth:1,borderColor:'#d2e8d9'},buttonSecondaryText:{color:'#087d58'},disabled:{opacity:.5},
   error:{color:'#a72e39',backgroundColor:'#fff0f1',padding:11,borderRadius:10,fontSize:13},notice:{backgroundColor:'#e9f7ed',padding:10},noticeText:{color:'#087d58',fontSize:12,fontWeight:'700'},errorBanner:{paddingHorizontal:12,paddingTop:8},successText:{color:'#087d58',fontWeight:'800'},
-  modalRoot:{flex:1,backgroundColor:'#f5faf7'},modalHeader:{height:48,backgroundColor:'#fff',paddingHorizontal:18,flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderColor:'#e5eee8'},modalHeading:{fontSize:15,fontWeight:'900',color:'#193e30'},modalBody:{padding:12,paddingBottom:24,gap:10},
-  detailImage:{width:'100%',height:155,borderRadius:0,backgroundColor:'#e8f0ea'},detailImagePlaceholder:{height:155,borderRadius:0,backgroundColor:'#e5f3e9',alignItems:'center',justifyContent:'center'},
-  choice:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:13,borderRadius:12},choiceActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},choiceTitle:{fontWeight:'700',color:'#254637'},
-  stationChoices:{flexDirection:'row',gap:8,paddingVertical:2},stationChoice:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:12,borderRadius:12,gap:4},stationChoiceActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},stationChoiceText:{fontWeight:'800',fontSize:12,color:'#254637'},stationChoiceMeta:{fontSize:10,color:'#71847a'},
-  vehicleOption:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2ebe5',padding:12,borderRadius:12,gap:4},vehicleOptionActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},
-  termsRow:{flexDirection:'row',alignItems:'flex-start',gap:10,padding:12,borderRadius:12,borderWidth:1,borderColor:'#dce9e1',backgroundColor:'#fff'},termsCheck:{width:22,height:22,borderRadius:6,borderWidth:1,borderColor:'#b7c9bd',textAlign:'center',textAlignVertical:'center',color:'#fff',fontWeight:'900',overflow:'hidden'},termsCheckActive:{backgroundColor:'#087d58',borderColor:'#087d58'},termsText:{flex:1,fontSize:12,lineHeight:18,color:'#52685c'},
-  historyRow:{borderLeftWidth:2,borderLeftColor:'#a7d6b8',paddingLeft:12,paddingVertical:5,gap:3},noticeCard:{backgroundColor:'#fff',borderRadius:14,padding:14,gap:6,borderWidth:1,borderColor:'#e5eee8'},unreadCard:{borderColor:'#69bd8e',backgroundColor:'#f2fbf5'},ratingRow:{flexDirection:'row',justifyContent:'center',gap:12},star:{fontSize:40,color:'#e5a62a'},
+  modalRoot:{flex:1,backgroundColor:colors.background},modalHeader:{height:48,backgroundColor:'#fff',paddingHorizontal:18,flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderColor:colors.border},modalHeading:{fontSize:15,fontWeight:'900',color:colors.ink},modalBody:{padding:12,paddingBottom:24,gap:10},
+  detailImage:{width:'100%',height:155,borderRadius:0,backgroundColor:colors.slateSoft},detailImagePlaceholder:{height:155,borderRadius:0,backgroundColor:colors.tealSoft,alignItems:'center',justifyContent:'center'},
+  choice:{backgroundColor:'#fff',borderWidth:1,borderColor:colors.border,padding:13,borderRadius:12},choiceActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},choiceTitle:{fontWeight:'700',color:colors.ink},
+  stationChoices:{flexDirection:'row',gap:8,paddingVertical:2},stationChoice:{backgroundColor:'#fff',borderWidth:1,borderColor:colors.border,padding:12,borderRadius:12,gap:4},stationChoiceActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},stationChoiceText:{fontWeight:'800',fontSize:12,color:colors.ink},stationChoiceMeta:{fontSize:10,color:colors.muted},
+  vehicleOption:{backgroundColor:'#fff',borderWidth:1,borderColor:colors.border,padding:12,borderRadius:12,gap:4},vehicleOptionActive:{borderColor:'#0b9469',backgroundColor:'#eff9f2'},
+  termsRow:{flexDirection:'row',alignItems:'flex-start',gap:10,padding:12,borderRadius:12,borderWidth:1,borderColor:colors.border,backgroundColor:'#fff'},termsCheck:{width:22,height:22,borderRadius:6,borderWidth:1,borderColor:'#b7c9bd',textAlign:'center',textAlignVertical:'center',color:'#fff',fontWeight:'900',overflow:'hidden'},termsCheckActive:{backgroundColor:'#087d58',borderColor:'#087d58'},termsText:{flex:1,fontSize:12,lineHeight:18,color:colors.muted},
+  historyRow:{borderLeftWidth:2,borderLeftColor:'#a7d6b8',paddingLeft:12,paddingVertical:5,gap:3},noticeCard:{backgroundColor:'#fff',borderRadius:14,padding:14,gap:6,borderWidth:1,borderColor:colors.border},unreadCard:{borderColor:'#69bd8e',backgroundColor:'#f2fbf5'},ratingRow:{flexDirection:'row',justifyContent:'center',gap:12},star:{fontSize:40,color:'#e5a62a'},
 });

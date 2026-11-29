@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import MapView, { Marker, Polyline, type LatLng } from 'react-native-maps';
+import { OpenStationMap, type MapHandle, type LatLng } from './OpenStationMap';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from './theme';
@@ -53,7 +53,7 @@ async function getRoute(origin:LatLng,destination:LatLng,mode:Mode,signal:AbortS
   return {coordinates,distance:first.distance,duration:first.duration,steps};
 }
 export function StationMapScreen({stations,location,initialStationId,onLocation,onVehicles,availableCounts}:Props){
-  const map=useRef<MapView|null>(null);
+  const map=useRef<MapHandle|null>(null);
   const [selectedId,setSelectedId]=useState<number|null>(initialStationId);
   const [query,setQuery]=useState(''),[mode,setMode]=useState<Mode>('foot');
   const [route,setRoute]=useState<Route|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('');
@@ -112,11 +112,7 @@ export function StationMapScreen({stations,location,initialStationId,onLocation,
   return <View style={s.root}>
     <View style={s.search}><Ionicons name="search-outline" size={19} color={muted}/><TextInput value={query} onChangeText={value=>{setQuery(value);if(selectedId!==null){clearRoute();setSelectedId(null);}}} placeholder="Tìm trạm nhận xe" placeholderTextColor={muted} style={s.searchInput} returnKeyType="search"/>{query!==''&&<Pressable onPress={()=>setQuery('')} accessibilityLabel="Xóa tìm kiếm"><Ionicons name="close-circle" size={19} color={muted}/></Pressable>}</View>
     <View style={s.mapBox}>
-      <MapView ref={map} style={StyleSheet.absoluteFill} initialRegion={{...initial,latitudeDelta:.045,longitudeDelta:.045}} onMapReady={()=>setReady(true)} onPanDrag={()=>{manualMap.current=true;}} showsUserLocation={Boolean(location)} showsMyLocationButton={false}>
-        {sorted.map(({station,coordinate})=><Marker key={station.id} coordinate={coordinate} pinColor={station.id===selectedId?colors.blue:green} title={station.name} onPress={()=>selectStation(station.id)}/>)}
-        {route&&<Polyline coordinates={route.coordinates} strokeColor={colors.blue} strokeWidth={5}/>}
-        {route&&<Marker coordinate={route.origin} title="Điểm xuất phát" pinColor={colors.teal}/>}
-      </MapView>
+      <OpenStationMap ref={map} initial={initial} pins={sorted.map(({station,coordinate})=>({id:station.id,coordinate,selected:station.id===selectedId}))} location={location} route={route?.coordinates??[]} onReady={()=>setReady(true)} onPan={()=>{manualMap.current=true;}} onSelect={selectStation}/>
       <Pressable accessibilityRole="button" accessibilityLabel="Vị trí hiện tại" style={s.locate} onPress={()=>void center()}><Ionicons name="locate-outline" size={22} color={green}/></Pressable>
       <View style={s.mapCount}><Ionicons name="location" size={13} color={colors.blue}/><Text style={s.meta}>{sorted.length} trạm</Text></View>
     </View>
@@ -131,6 +127,7 @@ export function StationMapScreen({stations,location,initialStationId,onLocation,
         <View style={s.row}><Pressable disabled={loading} style={[s.primary,loading&&{opacity:.5}]} onPress={()=>void plan()}>{loading?<ActivityIndicator color="white"/>:<Ionicons name="navigate-outline" size={17} color="white"/>}<Text style={s.primaryText}>{loading?'Đang tìm đường':route?'Tính lại tuyến':'Chỉ đường'}</Text></Pressable><Pressable style={s.secondary} onPress={()=>onVehicles(selected.station)}><Text style={s.greenText}>Xem xe</Text><Ionicons name="chevron-forward" size={15} color={green}/></Pressable></View>
         {route&&route.steps.length>0&&<><Pressable accessibilityRole="button" style={s.stepToggle} onPress={()=>setShowSteps(v=>!v)}><Text style={s.greenText}>{showSteps?'Ẩn các bước':'Xem hướng đi từng bước'} · {route.steps.length} bước</Text><Ionicons name={showSteps?'chevron-up':'chevron-down'} size={17} color={green}/></Pressable>
         {showSteps&&route.steps.map((step,index)=><Pressable key={index} style={s.station} onPress={()=>map.current?.animateToRegion({...step.coordinate,latitudeDelta:.007,longitudeDelta:.007},300)}><View style={s.stationIcon}><Text style={s.greenText}>{index+1}</Text></View><View style={{flex:1}}><Text style={s.stationTitle}>{step.instruction}</Text>{step.distance>0&&<Text style={s.meta}>{distanceText(step.distance)}</Text>}</View><Ionicons name="locate-outline" size={17} color={muted}/></Pressable>)}</>}
+        <Pressable style={s.stepToggle} onPress={()=>void Linking.openURL('https://www.google.com/maps/dir/?api=1&destination='+selected.coordinate.latitude+','+selected.coordinate.longitude+'&travelmode='+(mode==='foot'?'walking':'driving')).catch(()=>{setError('Không mở được ứng dụng bản đồ.');})}><Text style={s.greenText}>Mở chỉ đường ngoài ứng dụng</Text><Ionicons name="open-outline" size={17} color={green}/></Pressable>
         <Text style={s.meta}>Xem trước tuyến và các bước hướng dẫn, không tự dẫn đường theo thời gian thực. Tuân thủ biển báo và điều kiện thực tế.</Text>
         <View style={s.row}><Pressable onPress={()=>void Linking.openURL('https://www.openstreetmap.org/copyright').catch(()=>{})}><Text style={s.credit}>© OpenStreetMap contributors · OSRM</Text></Pressable><Pressable onPress={()=>void Linking.openURL('https://www.openstreetmap.org/').catch(()=>{})}><Text style={s.credit}>Sửa bản đồ</Text></Pressable></View>
       </ScrollView>:<ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={s.sheetBody}>

@@ -47,11 +47,11 @@ export function NotificationCenter({items,unreadCount,busy,loaded,detail,onSelec
     <FlatList data={visible} keyExtractor={item=>String(item.id)} refreshing={busy&&loaded} onRefresh={onRefresh} contentContainerStyle={s.list} initialNumToRender={12} keyboardShouldPersistTaps="handled" renderItem={({item,index})=>{
       const cat=category(item.type),tone=tones[cat.tone],unread=!item.readAt;
       const section=index===0||dayLabel(item.createdAt)!==dayLabel(visible[index-1].createdAt);
-      return <>{section&&<Text style={s.day}>{dayLabel(item.createdAt)}</Text>}<Pressable accessibilityRole="button" accessibilityLabel={(unread?'Chưa đọc. ':'')+item.title} onPress={()=>onSelect(item)} style={[s.row,unread&&s.unread]}>
+      return <>{section&&<Text style={s.day}>{dayLabel(item.createdAt)}</Text>}<Pressable accessibilityRole="button" accessibilityLabel={(unread?'Chưa đọc. ':'')+item.title} disabled={busy} onPress={()=>onSelect(item)} style={[s.row,unread&&s.unread]}>
         <View style={[s.icon,{backgroundColor:tone.bg}]}><Ionicons name={cat.icon} size={19} color={tone.fg}/></View>
         <View style={s.rowText}><View style={s.rowHeading}><Text numberOfLines={1} style={[s.title,unread&&s.bold]}>{item.title}</Text><Text style={s.time}>{timeLabel(item.createdAt)}</Text></View><View style={s.rowHeading}><Text numberOfLines={1} style={s.preview}>{item.message}</Text>{unread?<View style={s.dot}/>:<Ionicons name="chevron-forward" size={13} color={colors.muted}/>}</View></View>
       </Pressable></>;
-    }} ListEmptyComponent={<View style={s.empty}>{busy&&!loaded?<ActivityIndicator color={colors.primary}/>:<><Ionicons name={filter==='unread'?'checkmark-done-circle-outline':'notifications-off-outline'} size={34} color={colors.muted}/><Text style={s.title}>{!loaded?'Chưa tải được thông báo':filter==='unread'?'Không có thông báo chưa đọc trong danh sách':'Chưa có thông báo'}</Text><Text style={s.meta}>Kéo xuống để làm mới.</Text></>}</View>} ListFooterComponent={items.length>=100?<Text style={s.footer}>Hiển thị tối đa 100 thông báo gần nhất.</Text>:null}/>
+    }} ListEmptyComponent={<View style={s.empty}>{busy&&!loaded?<ActivityIndicator color={colors.primary}/>:<><Ionicons name={filter==='unread'?'checkmark-done-circle-outline':'notifications-off-outline'} size={34} color={colors.muted}/><Text style={s.title}>{!loaded?'Chưa tải được thông báo':filter==='unread'?(unreadCount>0?'Không có mục chưa đọc trong 100 thông báo gần nhất':'Bạn đã đọc hết thông báo'):'Chưa có thông báo'}</Text><Text style={s.meta}>Kéo xuống để làm mới.</Text></>}</View>} ListFooterComponent={items.length>=100?<Text style={s.footer}>Hiển thị tối đa 100 thông báo gần nhất.</Text>:null}/>
   </View>;
 }
 const s=StyleSheet.create({

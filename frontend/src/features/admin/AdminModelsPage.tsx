@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { SectionHeading } from '../../components/Brand';
 import { api } from '../../services/api';
 import { ModelPhoto } from '../../components/ModelPhoto';
@@ -14,7 +14,8 @@ function errorMessage(error: unknown): string {
 }
 export function AdminModelsPage(){
   const navigate=useNavigate();
-  const {modelFormId,modelNew}=useParams();
+  const {modelFormId}=useParams();
+  const modelNew=useLocation().pathname.endsWith('/new')?'new':undefined;
   const [items,setItems]=useState<Model[]>([]);
   const [form,setForm]=useState(empty);
   const [editing,setEditing]=useState<number|null>(null);

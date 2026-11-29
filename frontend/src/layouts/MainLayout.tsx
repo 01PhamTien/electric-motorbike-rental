@@ -11,22 +11,22 @@ const customerNav:NavItem[]=[
  {to:'/',label:'Trang chủ',icon:'home',end:true},{to:'/vehicles',label:'Khám phá xe',icon:'bike'},{to:'/stations',label:'Điểm nhận xe',icon:'map'},{to:'/bookings/my',label:'Đơn thuê của tôi',icon:'clipboard'},{to:'/battery-swap',label:'Đổi pin nhanh',icon:'battery'}
 ];
 const staffGroups:NavGroup[]=[
- {title:'CÔNG VIỆC',items:[{to:'/operations',label:'Tổng quan vận hành',icon:'clipboard'},{to:'/my-schedule',label:'Lịch trực của tôi',icon:'calendar'},{to:'/locations',label:'Bản đồ & vị trí xe',icon:'map'}]},
+ {title:'CÔNG VIỆC',items:[{to:'/operations',label:'Tổng quan vận hành',icon:'home',end:true},{to:'/operations/bookings',label:'Đơn thuê & bàn giao',icon:'clipboard'},{to:'/operations/shift',label:'Nhận ca & bàn giao ca',icon:'users'},{to:'/operations/calendar',label:'Lịch xe & bảo dưỡng',icon:'calendar'},{to:'/my-schedule',label:'Lịch trực của tôi',icon:'calendar'},{to:'/locations',label:'Bản đồ & vị trí xe',icon:'map'}]},
  {title:'ĐIỀU PHỐI',items:[{to:'/maintenance',label:'Bảo dưỡng',icon:'wrench'},{to:'/vehicle-transfers',label:'Điều chuyển xe',icon:'truck'},{to:'/batteries',label:'Kho pin',icon:'battery'},{to:'/battery-swap/requests',label:'Yêu cầu đổi pin',icon:'battery'},{to:'/issues',label:'Sự cố',icon:'alert'},{to:'/operating-costs',label:'Chi phí vận hành',icon:'receipt'}]}
 ];
 const adminGroups:NavGroup[]=[
  {title:'TỔNG QUAN',items:[{to:'/admin',label:'Dashboard',icon:'chart',end:true},{to:'/admin/dashboard',label:'Báo cáo & phân tích',icon:'receipt'}]},
  {title:'QUẢN LÝ HỆ THỐNG',items:[{to:'/admin/vehicles',label:'Đội xe',icon:'bike'},{to:'/admin/models',label:'Dòng xe',icon:'car'},{to:'/admin/stations',label:'Trạm xe',icon:'store'},{to:'/admin/staff',label:'Nhân sự',icon:'users'},{to:'/admin/customers',label:'Khách hàng',icon:'user'},{to:'/admin/vouchers',label:'Voucher',icon:'ticket'}]},
- {title:'VẬN HÀNH',items:[{to:'/operations',label:'Đơn thuê & bàn giao',icon:'clipboard'},{to:'/admin/staff-schedules',label:'Lịch phân ca',icon:'calendar'},{to:'/admin/staff-presence',label:'Nhân viên đang trực',icon:'users'},{to:'/maintenance',label:'Bảo dưỡng',icon:'wrench'},{to:'/vehicle-transfers',label:'Điều chuyển xe',icon:'truck'},{to:'/batteries',label:'Kho pin & đổi pin',icon:'battery'},{to:'/issues',label:'Sự cố',icon:'alert'},{to:'/operating-costs',label:'Chi phí vận hành',icon:'receipt'},{to:'/locations',label:'Bản đồ vị trí xe',icon:'map'}]},
+ {title:'VẬN HÀNH',items:[{to:'/operations',label:'Tổng quan vận hành',icon:'home',end:true},{to:'/operations/bookings',label:'Đơn thuê & bàn giao',icon:'clipboard'},{to:'/operations/calendar',label:'Lịch xe & bảo dưỡng',icon:'calendar'},{to:'/battery-swap/requests',label:'Yêu cầu đổi pin',icon:'battery'},{to:'/admin/staff-schedules',label:'Lịch phân ca',icon:'calendar'},{to:'/admin/staff-presence',label:'Nhân viên đang trực',icon:'users'},{to:'/maintenance',label:'Bảo dưỡng',icon:'wrench'},{to:'/vehicle-transfers',label:'Điều chuyển xe',icon:'truck'},{to:'/batteries',label:'Kho pin & đổi pin',icon:'battery'},{to:'/issues',label:'Sự cố',icon:'alert'},{to:'/operating-costs',label:'Chi phí vận hành',icon:'receipt'},{to:'/locations',label:'Bản đồ vị trí xe',icon:'map'}]},
  {title:'KIỂM SOÁT',items:[{to:'/admin/audit-logs',label:'Nhật ký hệ thống',icon:'shield'}]}
 ];
 const routeTitles:[string,string][]=[
- ['/operations/bookings/','Thanh toán đơn thuê'],['/bookings/my','Đơn thuê của tôi'],['/bookings/','Chi tiết đơn thuê'],['/admin/staff-schedules','Lịch phân ca'],['/admin/staff-presence','Nhân viên đang trực'],['/admin/audit-logs','Nhật ký hệ thống'],['/admin/dashboard','Báo cáo & phân tích'],['/admin/vehicles','Quản lý đội xe'],['/admin/models','Quản lý dòng xe'],['/admin/stations','Quản lý trạm xe'],['/admin/staff','Quản lý nhân sự'],['/admin/customers','Quản lý khách hàng'],['/admin/vouchers','Quản lý voucher'],['/operations','Tổng quan vận hành'],['/my-schedule','Lịch trực của tôi'],['/locations','Bản đồ & vị trí xe'],['/maintenance','Bảo dưỡng'],['/vehicle-transfers','Điều chuyển xe'],['/battery-swap/requests','Yêu cầu đổi pin'],['/batteries','Kho pin'],['/issues','Quản lý sự cố'],['/operating-costs','Chi phí vận hành'],['/notifications','Thông báo'],['/profile','Hồ sơ & bảo mật'],['/vehicles','Khám phá xe'],['/stations','Điểm nhận xe'],['/bookings/my','Đơn thuê của tôi'],['/battery-swap','Đổi pin nhanh'],['/admin','Dashboard']
+ ['/operations/bookings/','Chi tiết đơn thuê'],['/operations/bookings','Đơn thuê & bàn giao'],['/operations/shift','Nhận ca & bàn giao ca'],['/operations/calendar','Lịch xe & bảo dưỡng'],['/operations/handover/','Biên bản bàn giao'],['/bookings/my','Đơn thuê của tôi'],['/bookings/','Chi tiết đơn thuê'],['/admin/staff-schedules','Lịch phân ca'],['/admin/staff-presence','Nhân viên đang trực'],['/admin/audit-logs','Nhật ký hệ thống'],['/admin/dashboard','Báo cáo & phân tích'],['/admin/vehicles','Quản lý đội xe'],['/admin/models','Quản lý dòng xe'],['/admin/stations','Quản lý trạm xe'],['/admin/staff','Quản lý nhân sự'],['/admin/customers','Quản lý khách hàng'],['/admin/vouchers','Quản lý voucher'],['/operations','Tổng quan vận hành'],['/my-schedule','Lịch trực của tôi'],['/locations','Bản đồ & vị trí xe'],['/maintenance','Bảo dưỡng'],['/vehicle-transfers','Điều chuyển xe'],['/battery-swap/requests','Yêu cầu đổi pin'],['/batteries','Kho pin'],['/issues','Quản lý sự cố'],['/operating-costs','Chi phí vận hành'],['/notifications','Thông báo'],['/profile','Hồ sơ & bảo mật'],['/vehicles','Khám phá xe'],['/stations','Điểm nhận xe'],['/bookings/my','Đơn thuê của tôi'],['/battery-swap','Đổi pin nhanh'],['/admin','Dashboard']
 ];
 
 export function MainLayout(){
  const navigate=useNavigate(),location=useLocation();
- const [mobileOpen,setMobileOpen]=useState(false),[accountOpen,setAccountOpen]=useState(false),[unread,setUnread]=useState(0);
+ const [mobileOpen,setMobileOpen]=useState(false),[accountOpen,setAccountOpen]=useState(false),[unread,setUnread]=useState(0),[counts,setCounts]=useState<Record<string,number>>({});
  const {user,loading,logout:endSession}=useAuth();
  const loggedIn=Boolean(user),role=user?.role,management=role==='ADMIN'||role==='STAFF';
  const groups=role==='ADMIN'?adminGroups:staffGroups;
@@ -36,15 +36,48 @@ export function MainLayout(){
  const closeMenus=()=>{setMobileOpen(false);setAccountOpen(false);};
  const logout=()=>{endSession();closeMenus();navigate('/login');};
  const loadUnread=useCallback(async()=>{
-  if(!loggedIn){setUnread(0);return;}
-  try{const {data}=await api.get('/notifications');setUnread(Array.isArray(data)?data.filter((n:{readAt?:string|null})=>!n.readAt).length:0);}
-  catch{/* Notifications are optional; navigation remains available. */}
+  if(!loggedIn)return 0;
+  const {data}=await api.get('/notifications/unread-count');
+  return Number(data||0);
  },[loggedIn]);
- useEffect(()=>{void loadUnread();const id=window.setInterval(()=>void loadUnread(),60000);return()=>window.clearInterval(id);},[loadUnread]);
+ useEffect(()=>{
+  setUnread(0);setCounts({});
+  if(!loggedIn)return;
+  let active=true,running=false;
+  const refresh=async()=>{
+   if(!active||running||document.hidden)return;
+   running=true;
+   try{
+    const tasks:Promise<unknown>[]=[loadUnread().then(value=>{if(active)setUnread(value);})];
+    if(management){
+     const specs=[
+      {key:'/operations/bookings',url:'/bookings/operations',statuses:['PENDING','CONFIRMED']},
+      {key:'/battery-swap/requests',url:'/batteries/reservations',statuses:['RESERVED']},
+      {key:'/issues',url:'/issues',statuses:['OPEN','IN_PROGRESS']},
+      {key:'/maintenance',url:'/maintenance-records',statuses:['SCHEDULED','IN_PROGRESS']},
+      {key:'/vehicle-transfers',url:'/vehicle-transfers',statuses:['PENDING','IN_TRANSIT']},
+     ];
+     tasks.push(...specs.map(async spec=>{
+      const params=spec.key==='/battery-swap/requests'&&user?.stationId?{stationId:user.stationId}:undefined;
+      const {data}=await api.get(spec.url,{params});
+      const rows:Array<{status:string;expiresAt?:string}>=Array.isArray(data)?data:data?.items??[];
+      const count=rows.filter(row=>spec.statuses.includes(row.status)&&(spec.key!=='/battery-swap/requests'||!row.expiresAt||new Date(row.expiresAt).getTime()>Date.now())).length;
+      if(active)setCounts(old=>({...old,[spec.key]:count}));
+     }));
+    }
+    await Promise.allSettled(tasks);
+   }finally{running=false;}
+  };
+  void refresh();
+  const id=window.setInterval(()=>void refresh(),15000);
+  const onVisibility=()=>{if(!document.hidden)void refresh();};
+  document.addEventListener('visibilitychange',onVisibility);
+  return()=>{active=false;window.clearInterval(id);document.removeEventListener('visibilitychange',onVisibility);};
+ },[loggedIn,management,user?.email,user?.stationId,loadUnread,location.pathname]);
  useEffect(()=>{setMobileOpen(false);setAccountOpen(false);},[location.pathname]);
  const pageTitle=routeTitles.find(([path])=>path==='/admin'?location.pathname==='/admin':location.pathname===path||location.pathname.startsWith(path))?.[1]||'Không gian làm việc';
  const navClass=({isActive}:{isActive:boolean})=>'group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition '+(isActive?'bg-[#edf6ef] text-[#176b4e]':'text-[#64776d] hover:bg-[#f5f8f5] hover:text-[#203b34]');
- const renderNav=(items:NavItem[])=><>{items.map(item=><NavLink key={item.to} to={item.to} end={Boolean(item.end)} className={navClass}><AppIcon name={item.icon} size={17} className="shrink-0 opacity-80"/><span>{item.label}</span></NavLink>)}</>;
+ const renderNav=(items:NavItem[])=><>{items.map(item=><NavLink key={item.to} to={item.to} end={Boolean(item.end)} className={navClass}><AppIcon name={item.icon} size={17} className="shrink-0 opacity-80"/><span className="min-w-0 flex-1">{item.label}</span>{(counts[item.to]||0)>0&&<span title="Công việc chưa xử lý" aria-label={counts[item.to]+" công việc chưa xử lý"} className="shrink-0 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{counts[item.to]>99?"99+":counts[item.to]}</span>}</NavLink>)}</>;
  const accountMenu=<div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-2xl border border-[#e5ece6] bg-white p-2 shadow-[0_16px_44px_rgba(30,65,48,.12)]">
   <div className="border-b border-[#edf1ed] px-3 py-3"><p className="truncate text-sm font-bold text-[#203b34]">{user?.fullName}</p><p className="mt-1 truncate text-xs text-[#78877f]">{user?.email}</p><p className="mt-2 text-[10px] font-bold uppercase tracking-wider text-[#16865f]">{roleLabel}</p></div>
   <Link to="/profile" onClick={closeMenus} className="mt-2 flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-[#40594d] hover:bg-[#f5f8f5]"><AppIcon name="user" size={16}/>Hồ sơ & bảo mật</Link>
@@ -74,7 +107,7 @@ export function MainLayout(){
        <div className="min-w-0"><p className="truncate text-[10px] font-bold tracking-[.14em] text-[#9aa79f]">{role==='ADMIN'?'KHÔNG GIAN QUẢN TRỊ':'KHÔNG GIAN VẬN HÀNH'}</p><h1 className="truncate text-sm font-bold text-[#203b34] sm:text-base">{pageTitle}</h1></div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-       <Link to="/notifications" aria-label={unread>0?'Thông báo, '+unread+' chưa đọc':'Thông báo'} title="Thông báo" className="relative flex h-10 w-10 items-center justify-center rounded-xl text-[#52695c] hover:bg-[#f3f7f3]"><AppIcon name="bell" size={19}/>{unread>0&&<span className="absolute right-2 top-2 h-2 w-2 rounded-full border-2 border-white bg-rose-500"/>}</Link>
+       <Link to="/notifications" aria-label={unread>0?'Thông báo, '+unread+' chưa đọc':'Thông báo'} title="Thông báo" className="relative flex h-10 w-10 items-center justify-center rounded-xl text-[#52695c] hover:bg-[#f3f7f3]"><AppIcon name="bell" size={19}/>{unread>0&&<span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{unread>99?"99+":unread}</span>}</Link>
        <div className="relative"><button type="button" aria-expanded={accountOpen} onClick={()=>setAccountOpen(v=>!v)} className="flex h-10 items-center gap-2 rounded-xl border border-[#e7ede8] bg-white py-1 pl-1 pr-2.5 hover:bg-[#f7faf7]"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#edf6ef] text-xs font-bold text-[#176b4e]">{initials||'V'}</span><span className="hidden max-w-36 text-left sm:block"><span className="block truncate text-xs font-bold text-[#29483b]">{user?.fullName}</span><span className="block text-[10px] text-[#87958c]">{roleLabel}</span></span><AppIcon name="chevron" size={14} className="text-[#94a198]"/></button>{accountOpen&&accountMenu}</div>
       </div>
      </div>
@@ -90,7 +123,7 @@ export function MainLayout(){
   <header className="sticky top-0 z-40 border-b border-[#e8ede9] bg-white/95 backdrop-blur-xl">
    <div className="container-page flex min-h-[72px] items-center gap-4 py-3"><div className="shrink-0"><Brand to={homePath}/></div><nav className="ml-auto hidden flex-1 items-center justify-center gap-1 xl:flex">{customerNav.map(item=><NavLink key={item.to} to={item.to} end={Boolean(item.end)} className={({isActive})=>'rounded-xl px-3 py-2 text-[13px] font-semibold transition '+(isActive?'bg-[#edf6ef] text-[#176b4e]':'text-[#65766d] hover:bg-[#f6f9f6] hover:text-[#203b34]')}>{item.label}</NavLink>)}</nav>
     <div className="ml-auto flex shrink-0 items-center gap-2 xl:ml-0">
-     {loggedIn&&!loading&&<><Link to="/notifications" aria-label="Thông báo" title="Thông báo" className="relative flex h-10 w-10 items-center justify-center rounded-xl text-[#52695c] hover:bg-[#f3f7f3]"><AppIcon name="bell" size={19}/>{unread>0&&<span className="absolute right-2 top-2 h-2 w-2 rounded-full border-2 border-white bg-rose-500"/>}</Link><div className="relative"><button type="button" aria-expanded={accountOpen} onClick={()=>setAccountOpen(v=>!v)} className="flex h-10 items-center gap-2 rounded-xl border border-[#e7ede8] py-1 pl-1 pr-2.5 hover:bg-[#f7faf7]"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#edf6ef] text-xs font-bold text-[#176b4e]">{initials||'V'}</span><span className="hidden max-w-28 text-left sm:block"><span className="block truncate text-xs font-bold text-[#29483b]">{user?.fullName||'Tài khoản'}</span><span className="block text-[10px] text-[#87958c]">{roleLabel}</span></span><AppIcon name="chevron" size={14} className="text-[#94a198]"/></button>{accountOpen&&accountMenu}</div></>}
+     {loggedIn&&!loading&&<><Link to="/notifications" aria-label="Thông báo" title="Thông báo" className="relative flex h-10 w-10 items-center justify-center rounded-xl text-[#52695c] hover:bg-[#f3f7f3]"><AppIcon name="bell" size={19}/>{unread>0&&<span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{unread>99?"99+":unread}</span>}</Link><div className="relative"><button type="button" aria-expanded={accountOpen} onClick={()=>setAccountOpen(v=>!v)} className="flex h-10 items-center gap-2 rounded-xl border border-[#e7ede8] py-1 pl-1 pr-2.5 hover:bg-[#f7faf7]"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#edf6ef] text-xs font-bold text-[#176b4e]">{initials||'V'}</span><span className="hidden max-w-28 text-left sm:block"><span className="block truncate text-xs font-bold text-[#29483b]">{user?.fullName||'Tài khoản'}</span><span className="block text-[10px] text-[#87958c]">{roleLabel}</span></span><AppIcon name="chevron" size={14} className="text-[#94a198]"/></button>{accountOpen&&accountMenu}</div></>}
      {!loggedIn&&!loading&&<><Link to="/login" className="rounded-xl px-3 py-2 text-sm font-semibold text-[#4e6559] hover:bg-[#f6f9f6]">Đăng nhập</Link><Link to="/register" className="btn-primary !min-h-10 !px-4 !py-2">Đăng ký</Link></>}
      {loading&&<span className="text-xs text-[#98a59d]">Đang tải...</span>}
      <button className="rounded-xl border border-[#e7ede8] p-2.5 text-[#52695c] xl:hidden" aria-label="Mở menu" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(v=>!v)}><AppIcon name={mobileOpen?'close':'menu'}/></button>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { SectionHeading } from '../../components/Brand';
 import { AppIcon } from '../../components/AppIcon';
 import { api } from '../../services/api';
@@ -13,7 +13,8 @@ const errorText = (err: unknown) => {
 };
 export function AdminStationsPage() {
   const navigate = useNavigate();
-  const { stationFormId, stationNew } = useParams();
+  const { stationFormId } = useParams();
+  const stationNew=useLocation().pathname.endsWith('/new')?'new':undefined;
   const [items, setItems] = useState<Station[]>([]);
   const [form, setForm] = useState(blank);
   const [editing, setEditing] = useState<number | null>(null);

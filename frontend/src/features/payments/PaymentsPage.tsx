@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { EmptyState, LoadingState, money, SectionHeading, timeText } from '../../components/Brand';
 import { useAuth } from '../auth/AuthContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { api } from '../../services/api';
+import { notifyWorkspaceUpdated, useLiveRefresh } from '../../services/liveUpdates';
 
 type Payment = { id: number; purpose: 'RENT'|'DEPOSIT'|'EXTRA'|'REFUND'; method: 'CASH'|'TRANSFER'|'SEPAY'; amount: string; note: string|null; createdAt: string };
 type BookingFinance = { rentalAmount: string; depositSnapshot: string; status: string; preferredPaymentMethod?: 'CASH'|'TRANSFER'|'SEPAY' };
@@ -33,13 +34,16 @@ export function PaymentsPage() {
   const { user } = useAuth();
   const staff = user?.role === 'ADMIN' || user?.role === 'STAFF';
   const customer = user?.role === 'CUSTOMER';
+  const request=useRef(0);
   const load = useCallback(async(silent=false) => {
+    const version=++request.current;
     if (!id) return;
     if(!silent)setLoading(true);
     const [paymentResult, bookingResult, chargeResult, summaryResult] = await Promise.allSettled([
       api.get('/bookings/' + id + '/payments'), api.get('/bookings/' + id),
       api.get('/bookings/' + id + '/charges'), api.get('/bookings/' + id + '/payments/summary'),
     ]);
+    if(version!==request.current)return;
     if (paymentResult.status === 'fulfilled') {
       const data = paymentResult.value.data;
       setItems(Array.isArray(data) ? data : data?.items ?? []);
@@ -48,9 +52,10 @@ export function PaymentsPage() {
     if (bookingResult.status === 'fulfilled') setBooking(bookingResult.value.data);
     if (chargeResult.status === 'fulfilled') setCharges(chargeResult.value.data ?? []);
     if (summaryResult.status === 'fulfilled') setSettlement(summaryResult.value.data);
-    if(!silent)setLoading(false);
+    setLoading(false);
   },[id]);
-  useEffect(() => { void load(); const timer=window.setInterval(()=>void load(true),15000); return()=>window.clearInterval(timer); },[load]);
+  useEffect(()=>{setItems([]);setBooking(null);setCharges([]);setSettlement(null);void load();return()=>{request.current+=1;};},[load]);
+  useLiveRefresh(()=>load(true),!busy&&!confirmOpen);
   useEffect(() => {
     const result = searchParams.get('result');
     if (result === 'success') setNotice('SePay đã chuyển bạn trở lại. Hệ thống đang chờ IPN xác nhận; trạng thái thanh toán chỉ cập nhật sau khi backend xác thực thông báo từ SePay.');
@@ -86,7 +91,7 @@ export function PaymentsPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api.post('/bookings/' + id + '/charges', { ...chargeForm, amount:Number(chargeForm.amount), category:chargeForm.category.trim().toUpperCase(), reason:chargeForm.reason.trim() });
-      setNotice('Đã ghi nhận phụ phí vào biên bản quyết toán.'); setChargeForm({category:'DAMAGE',amount:'',applyToDeposit:true,reason:''}); await load();
+      setNotice('Đã ghi nhận phụ phí vào biên bản quyết toán.'); setChargeForm({category:'DAMAGE',amount:'',applyToDeposit:true,reason:''}); notifyWorkspaceUpdated();await load();
     } catch(e) { setError(getError(e)); }
     finally { setBusy(false); }
   }
@@ -102,7 +107,7 @@ export function PaymentsPage() {
     setBusy(true);setError('');setNotice('');
     try {
       await api.post('/bookings/' + id + '/payments', { purpose:form.purpose,method:form.method,amount,idempotencyKey:form.key,note:form.note || undefined });
-      setNotice('Đã ghi nhận giao dịch thành công.');setForm({...form,amount:'',note:'',key:newKey()});setConfirmOpen(false);await load();
+      setNotice('Đã ghi nhận giao dịch thành công.');setForm({...form,amount:'',note:'',key:newKey()});setConfirmOpen(false);notifyWorkspaceUpdated();await load();
     } catch(e) { setError(getError(e)); }
     finally { setBusy(false); }
   }

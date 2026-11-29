@@ -93,6 +93,11 @@ function VehicleTile({vehicle,base,onPress,compact=false}:{vehicle:Vehicle;base:
     </View>
   </Pressable>;
 }
+function MenuRow({icon,label,detail,onPress,danger=false,disabled=false,count=0}:{icon:React.ComponentProps<typeof Ionicons>['name'];label:string;detail?:string;onPress:()=>void;danger?:boolean;disabled?:boolean;count?:number}){
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.menuRow,disabled&&styles.disabled]}>
+    <View style={styles.menuIcon}><Ionicons name={icon} size={19} color={danger?'#b53643':'#087d58'}/></View><View style={{flex:1,gap:2}}><Text style={[styles.cardTitle,danger&&{color:'#b53643'}]}>{label}</Text>{!!detail&&<Text style={styles.muted}>{detail}</Text>}</View>{count>0&&<View style={styles.inlineBadge}><Text style={styles.inlineBadgeText}>{count>99?'99+':count}</Text></View>}<Ionicons name="chevron-forward" size={16} color="#85958c"/>
+  </Pressable>;
+}
 function ScreenTitle({title,subtitle}:{title:string;subtitle?:string}) { return <View style={styles.titleWrap}><Text style={styles.screenTitle}>{title}</Text>{!!subtitle&&<Text style={styles.muted}>{subtitle}</Text>}</View>; }
 
 function Screen() {
@@ -102,6 +107,7 @@ function Screen() {
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [apiBaseUrl,setApiBaseUrl]=useState(process.env.EXPO_PUBLIC_API_URL||'http://10.0.2.2:3000/api'),[apiConfigBusy,setApiConfigBusy]=useState(false);
   const [tab,setTab]=useState<Tab>('home'),[modal,setModal]=useState<ModalName>(null),[refreshKey,setRefreshKey]=useState(0);
+  const [vehiclesLoaded,setVehiclesLoaded]=useState(false);
   const [stations,setStations]=useState<Station[]>([]),[vehicles,setVehicles]=useState<Vehicle[]>([]),[bookings,setBookings]=useState<Booking[]>([]);
   const [search,setSearch]=useState(''),[onlyAvailable,setOnlyAvailable]=useState(true),[bookingFilter,setBookingFilter]=useState<'all'|'active'|'past'>('all');
   const [selectedVehicle,setSelectedVehicle]=useState<Vehicle|null>(null),[selectedBooking,setSelectedBooking]=useState<Booking|null>(null);
@@ -186,9 +192,10 @@ function Screen() {
             api<Station[]|{items:Station[]}>('/stations',token),
             api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token),
           ]);
-          if(active){setStations(list(stationData).filter(x=>x.isActive!==false));setVehicles(list(vehicleData));}
+          if(active){setStations(list(stationData).filter(x=>x.isActive!==false));setVehicles(list(vehicleData));setVehiclesLoaded(true);}
+          if(tab==='home'){const data=await api<Booking[]|{items:Booking[]}>('/bookings/my',token);if(active)setBookings(list(data));}
         }else if(tab==='vehicles'){
-          const data=await api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token);if(active)setVehicles(list(data));
+          const data=await api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token);if(active){setVehicles(list(data));setVehiclesLoaded(true);}
         }else if(tab==='bookings'){
           const data=await api<Booking[]|{items:Booking[]}>('/bookings/my',token);if(active)setBookings(list(data));
         }else if(tab==='profile'){
@@ -219,7 +226,7 @@ function Screen() {
           api<number>('/notifications/unread-count',token).then(v=>{if(active)setUnreadCount(Number(v||0));}),
           api<Booking[]|{items:Booking[]}>('/bookings/my',token).then(v=>{if(active)setBookings(list(v));}),
         ];
-        if(tab==='home'||tab==='map'||tab==='vehicles'||modal==='booking')jobs.push(api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token).then(v=>{if(active)setVehicles(list(v));}));
+        if(tab==='home'||tab==='map'||tab==='vehicles'||modal==='booking')jobs.push(api<Vehicle[]|{items:Vehicle[]}>('/vehicles',token).then(v=>{if(active){setVehicles(list(v));setVehiclesLoaded(true);}}));
         if(tab==='home'||tab==='map')jobs.push(api<Station[]|{items:Station[]}>('/stations',token).then(v=>{if(active)setStations(old=>{const next=list(v).filter(x=>x.isActive!==false);return JSON.stringify(old)===JSON.stringify(next)?old:next;});}));
         if(modal==='booking-detail'&&selectedBooking?.id)jobs.push(loadBookingDetail(selectedBooking.id,true,()=>active));
         if(modal==='checkout'&&selectedBooking?.id){
@@ -352,7 +359,7 @@ function Screen() {
     let pushUnregistered=!registeredPush;
     if(token&&registeredPush){try{await api('/notifications/devices/unregister',token,{expoPushToken:registeredPush});pushUnregistered=true;}catch{pushUnregistered=false;}}
     detailSequence.current+=1;setBookingDetail(null);setSelectedBooking(null);setPaymentSummary(null);setPayments([]);setHistory([]);setIssues([]);setExistingReview(null);setReservations([]);setSelectedVehicle(null);setCheckout(null);setTab('home');
-    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setStations([]);setNotifications([]);setUnreadCount(0);setLastSync(null);setSyncProblem(false);setLocation(null);setMapStationId(null);setVehicleStationId(null);setModal(null);setNotice('');
+    await session.clear();if(pushUnregistered)await session.clearPushToken();setToken('');setUser(null);setPushToken(pushUnregistered?'':registeredPush||'');setPushEnabled(!pushUnregistered&&Boolean(registeredPush));setBookings([]);setVehicles([]);setVehiclesLoaded(false);setStations([]);setNotifications([]);setUnreadCount(0);setLastSync(null);setSyncProblem(false);setLocation(null);setMapStationId(null);setVehicleStationId(null);setModal(null);setNotice('');
   }
 
   async function openVehicle(vehicle:Vehicle){setSelectedVehicle(vehicle);setModal('vehicle');setVehicleReviews([]);setVehicleReviewSummary({total:0,averageRating:null});try{const result=await api<{items:VehicleReview[];total:number;averageRating:number|null}>('/vehicles/'+vehicle.id+'/reviews');setVehicleReviews(list(result.items));setVehicleReviewSummary({total:result.total,averageRating:result.averageRating});}catch{}}
@@ -566,7 +573,7 @@ function Screen() {
     <View style={styles.header}><View><Text style={styles.brand}>VoltGo <Text style={styles.bolt}>⚡</Text></Text><Text style={styles.headerSub}>DI CHUYỂN XANH MỖI NGÀY</Text></View><Pressable style={styles.bell} onPress={()=>void openNotifications()}><Ionicons name="notifications-outline" size={22} color="#183a2d"/>{unreadCount>0&&<Text style={styles.badge}>{unreadCount>99?'99+':unreadCount}</Text>}</Pressable></View>
     {!!notice&&<Pressable onPress={()=>setNotice('')} style={styles.notice}><Text style={styles.noticeText}>{notice}  ×</Text></Pressable>}
     {!!error&&<Pressable onPress={()=>setError('')} style={styles.errorBanner}><Text style={styles.error}>{error}  ×</Text></Pressable>}
-    {tab==='map'?<StationMapScreen stations={stations} location={location} initialStationId={mapStationId} onLocation={setLocation} onVehicles={browseVehicles} availableCounts={availableCounts}/>:<ScrollView style={styles.flex} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={busy} onRefresh={refresh} tintColor="#087d58"/>}>
+    {tab==='map'?<StationMapScreen stations={stations} location={location} initialStationId={mapStationId} onLocation={setLocation} onVehicles={browseVehicles} availableCounts={vehiclesLoaded?availableCounts:null}/>:<ScrollView style={styles.flex} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={busy} onRefresh={refresh} tintColor="#087d58"/>}>
       {tab==='home'&&<View style={styles.gap}>
         <View style={styles.welcomeRow}><View style={{flex:1}}><Text style={styles.eyebrow}>VOLTGO · ĐÀ NẴNG</Text><Text style={styles.heroTitle}>Chào {user.fullName.split(" ").slice(-1)[0]}!</Text></View><View style={styles.greenTag}><Ionicons name="leaf-outline" size={14} color="#087d58"/><Text style={styles.link}>Đi xanh</Text></View></View>
         <Pressable accessibilityRole="button" style={styles.homeSearch} onPress={()=>{setMapStationId(null);setTab('map');}}><Ionicons name="search-outline" size={21} color="#087d58"/><View style={{flex:1}}><Text style={styles.cardTitle}>Bạn muốn nhận xe ở đâu?</Text><Text style={styles.muted}>Tìm trạm và đường đi</Text></View><Ionicons name="chevron-forward" size={18} color="#617269"/></Pressable>
@@ -609,14 +616,13 @@ function Screen() {
 
       {tab==='profile'&&<View style={styles.gap}>
         <ScreenTitle title="Tài khoản" subtitle="Quản lý thông tin và tiện ích cá nhân"/>
-        <Panel><Text style={styles.profileAvatar}>{(user.fullName||'V').slice(0,1).toUpperCase()}</Text><Text style={styles.profileName}>{user.fullName}</Text><Text style={styles.muted}>{user.email}</Text><Text style={styles.muted}>{user.phone||'Chưa cập nhật số điện thoại'}</Text></Panel>
-        <ActionButton title="Chỉnh sửa hồ sơ" secondary onPress={()=>setModal('profile-edit')}/>
-        <ActionButton title="Đổi mật khẩu" secondary onPress={()=>setModal('password')}/>
-        <Text style={styles.muted}>Máy chủ: {apiBaseUrl}. Để thay đổi máy chủ, hãy đăng xuất và mở cấu hình trên màn hình đăng nhập.</Text>
-        <ActionButton title="Thông báo của tôi" secondary onPress={()=>void openNotifications()}/>
-        <ActionButton title={isExpoGo?"Thông báo trong ứng dụng đang hoạt động":pushEnabled?'Đã bật thông báo đẩy':'Bật thông báo đẩy trên điện thoại'} secondary onPress={()=>void enablePush()} disabled={isExpoGo||pushEnabled||busy}/>
-        <ActionButton title="Giữ pin / Đổi pin" secondary onPress={()=>void openSwap()}/>
-        <ActionButton title="Đăng xuất" onPress={()=>void logout()}/>
+        <View style={styles.profileCard}><Text style={styles.profileAvatar}>{(user.fullName||'V').slice(0,1).toUpperCase()}</Text><View style={{flex:1,gap:3}}><Text style={styles.profileName}>{user.fullName}</Text><Text style={styles.muted}>{user.email}</Text><Text style={styles.muted}>{user.phone||'Chưa cập nhật số điện thoại'}</Text></View></View>
+        <Text style={styles.sectionTitle}>Tài khoản & bảo mật</Text>
+        <View style={styles.menuGroup}><MenuRow icon="person-outline" label="Chỉnh sửa hồ sơ" onPress={()=>setModal('profile-edit')}/><MenuRow icon="lock-closed-outline" label="Đổi mật khẩu" onPress={()=>setModal('password')}/></View>
+        <Text style={styles.sectionTitle}>Tiện ích</Text>
+        <View style={styles.menuGroup}><MenuRow icon="notifications-outline" label="Thông báo" count={unreadCount} onPress={()=>void openNotifications()}/><MenuRow icon="battery-charging-outline" label="Giữ pin / Đổi pin" onPress={()=>void openSwap()}/><MenuRow icon="notifications-circle-outline" label="Thông báo đẩy" detail={isExpoGo?'Expo Go: nhận thông báo trong app':pushEnabled?'Đang bật':'Chưa bật'} disabled={isExpoGo||pushEnabled||busy} onPress={()=>void enablePush()}/></View>
+        <Text style={styles.sectionTitle}>Hệ thống</Text>
+        <View style={styles.menuGroup}><MenuRow icon="server-outline" label="Máy chủ API" detail="Đăng xuất trước khi đổi máy chủ" onPress={()=>setModal('server')}/><MenuRow icon="log-out-outline" label="Đăng xuất" danger onPress={()=>Alert.alert('Đăng xuất','Bạn có muốn đăng xuất khỏi VoltGo?',[{text:'Ở lại',style:'cancel'},{text:'Đăng xuất',style:'destructive',onPress:()=>void logout()}])}/></View>
         <Text style={styles.smallCenter}>VoltGo Mobile · Dành cho khách hàng</Text>
       </View>}
     </ScrollView>}
@@ -765,8 +771,8 @@ function Screen() {
 
         {modal==='server'&&<ScrollView contentContainerStyle={styles.modalBody}>
           <Text style={styles.muted}>Địa chỉ phải trỏ tới API backend và kết thúc bằng /api. Máy chủ công khai phải dùng HTTPS. Sau khi đổi backend, hãy đăng nhập lại để cấp phiên mới.</Text>
-          <Field label="Địa chỉ máy chủ API" value={apiBaseUrl} onChangeText={setApiBaseUrl} placeholder="https://ten-mien-cua-ban/api" autoCapitalize="none"/>
-          <ActionButton title={apiConfigBusy?'Đang lưu...':'Lưu cấu hình máy chủ'} onPress={()=>void saveApiConfiguration()} disabled={apiConfigBusy}/>
+          <Text style={styles.bodyText}>{apiBaseUrl}</Text>
+          <ActionButton title={apiConfigBusy?'Đang lưu...':'Lưu cấu hình máy chủ'} onPress={()=>void saveApiConfiguration()} disabled={true}/>
         </ScrollView>}
         {modal==='profile-edit'&&<ScrollView contentContainerStyle={styles.modalBody}>
           <Field label="Họ và tên" value={profileName} onChangeText={setProfileName}/>
@@ -786,6 +792,7 @@ function Screen() {
 export default function App(){return <SafeAreaProvider><Screen/></SafeAreaProvider>;}
 
 const styles=StyleSheet.create({
+  menuGroup:{backgroundColor:'#fff',borderRadius:13,borderWidth:1,borderColor:'#e1e9e4',overflow:'hidden'},menuRow:{flexDirection:'row',alignItems:'center',paddingHorizontal:11,paddingVertical:9,minHeight:52,gap:10,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:'#e9eeeb'},menuIcon:{width:32,height:32,borderRadius:10,backgroundColor:'#eaf4ee',alignItems:'center',justifyContent:'center'},inlineBadge:{backgroundColor:'#d93646',borderRadius:10,minWidth:20,paddingHorizontal:5,paddingVertical:3,alignItems:'center'},inlineBadgeText:{fontSize:10,fontWeight:'700',color:'#fff'},profileCard:{flexDirection:'row',alignItems:'center',backgroundColor:'#fff',padding:12,borderRadius:13,borderWidth:1,borderColor:'#e1e9e4',gap:12},
   welcomeRow:{flexDirection:'row',alignItems:'center',gap:8},greenTag:{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:5,backgroundColor:'#e8f4ec',paddingHorizontal:10,paddingVertical:7,borderRadius:10},homeSearch:{flexDirection:'row',alignItems:'center',gap:10,paddingHorizontal:12,paddingVertical:10,minHeight:48,backgroundColor:'#fff',borderWidth:1,borderColor:'#e0e7e2',borderRadius:12},searchInput:{flex:1,fontSize:14,color:'#193e30',paddingVertical:3},quickIconWrap:{width:48,height:48,borderRadius:15,backgroundColor:'#e8f4ec',alignItems:'center',justifyContent:'center'},quickLabel:{fontSize:12,fontWeight:'600',color:'#193e30',textAlign:'center'},
   tile:{backgroundColor:'#fff',borderRadius:13,flexDirection:'row',alignItems:'center',padding:9,gap:10,borderWidth:1,borderColor:'#e1e9e4'},tileCompact:{width:230},tileRow:{gap:8,paddingVertical:3},tileBody:{flex:1,gap:5},tripCard:{backgroundColor:'#fff',borderWidth:1,borderColor:'#c6e2d2',borderRadius:13,padding:12,gap:6},filterRow:{flexDirection:'row',flexWrap:'wrap',gap:8},filterChip:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e1'},filterChipActive:{backgroundColor:'#087d58',borderColor:'#087d58'},filterChipText:{fontSize:13,color:'#435e52',fontWeight:'600'},filterChipTextActive:{color:'#fff'},
   syncText:{fontSize:12,color:'#087d58',fontWeight:'600',paddingVertical:4},navIconWrap:{paddingHorizontal:15,paddingVertical:5,borderRadius:15},navIconWrapActive:{backgroundColor:'#e0f2e9'},
@@ -799,7 +806,7 @@ const styles=StyleSheet.create({
   vehicleCard:{backgroundColor:'#fff',borderRadius:18,padding:12,borderWidth:1,borderColor:'#e6eee8',flexDirection:'row',alignItems:'center',gap:12},vehicleImage:{width:88,height:76,borderRadius:9,backgroundColor:'#eff5f0'},imagePlaceholder:{width:88,height:76,borderRadius:9,backgroundColor:'#e7f4eb',alignItems:'center',justifyContent:'center'},vehicleInfo:{flex:1,gap:4},status:{overflow:'hidden',borderRadius:10,backgroundColor:'#e6f5ec',color:'#087d58',fontSize:10,fontWeight:'800',paddingHorizontal:8,paddingVertical:5},
   stationCard:{backgroundColor:'#fff',borderRadius:12,padding:11,borderWidth:1,borderColor:'#e6eee8',gap:5},distance:{fontWeight:'900',color:'#087d58',fontSize:13},panel:{backgroundColor:'#fff',borderRadius:12,padding:11,borderWidth:1,borderColor:'#e5eee8',gap:8},
   bookingCard:{backgroundColor:'#fff',borderRadius:12,padding:11,borderWidth:1,borderColor:'#e5eee8',gap:8},filterToggle:{paddingVertical:5},filterText:{fontSize:13,color:'#087d58',fontWeight:'700'},empty:{textAlign:'center',padding:22,color:'#71847a'},
-  mapWrap:{height:300,borderRadius:18,overflow:'hidden',borderWidth:1,borderColor:'#dfeae2'},map:{flex:1},profileAvatar:{width:58,height:58,borderRadius:29,backgroundColor:'#dff4e7',textAlign:'center',textAlignVertical:'center',fontSize:28,fontWeight:'900',color:'#087d58',overflow:'hidden'},profileName:{fontSize:20,fontWeight:'900',color:'#193e30'},
+  mapWrap:{height:300,borderRadius:18,overflow:'hidden',borderWidth:1,borderColor:'#dfeae2'},map:{flex:1},profileAvatar:{width:46,height:46,borderRadius:23,backgroundColor:'#dff4e7',textAlign:'center',textAlignVertical:'center',fontSize:28,fontWeight:'900',color:'#087d58',overflow:'hidden'},profileName:{fontSize:17,fontWeight:'800',color:'#193e30'},
   bottomNav:{flexDirection:'row',backgroundColor:'#fff',borderTopWidth:1,borderTopColor:'#e5eee8',paddingTop:4,paddingBottom:3},navItem:{flex:1,alignItems:'center',justifyContent:'center',gap:2,minHeight:48},navIcon:{fontSize:20,color:'#8b9b92'},navLabel:{fontSize:11,color:'#60746a'},navActive:{color:'#087d58',fontWeight:'900'},
   auth:{flexGrow:1,justifyContent:'center',padding:20,gap:12},authTitle:{fontSize:24,fontWeight:'800',color:'#193e30',marginTop:12},smallCenter:{fontSize:11,color:'#819187',textAlign:'center',lineHeight:17,marginTop:12},
   fieldWrap:{gap:7},fieldLabel:{fontSize:12,fontWeight:'800',color:'#52685c'},input:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e1',borderRadius:12,paddingHorizontal:12,paddingVertical:10,minHeight:44,fontSize:14,color:'#173d30'},multiline:{minHeight:105,textAlignVertical:'top'},
